@@ -53,3 +53,7 @@ The last line should read `0 failing`.
 - RISC-V RV64 only. For other architectures the skill tells the agent to apply the same verify-with-the-toolchain workflow using that architecture's own manuals.
 - Privileged and bare-metal examples are assembled but were never executed (no `qemu-system` was available when the skill was built).
 - Verified against Binutils 2.42, QEMU 8.2.2 and GDB 15.1. Quotes were taken from the specifications' main branches in December 2026 and can drift.
+
+## License
+
+MIT, see `LICENSE`. The short quotes in `sources/` come from the linked specifications, manuals and source files, and stay under the terms of their own projects.

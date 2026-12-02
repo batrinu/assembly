@@ -1,6 +1,7 @@
 ---
 name: assembly
 description: Write, review, read and debug assembly, with every line checked by the real assembler, disassembler and emulator instead of memory. Use for any .s/.S file; RISC-V, RV64, RVV, Zba/Zbb/Zbs; reading objdump, gdb or compiler -S / Compiler Explorer output; instruction-level gdb; calling conventions and ABI questions; Linux syscalls from asm; memory ordering and fences (C/C++ atomics); linker or relocation errors ("relocation truncated to fit", %pcrel_lo, gp relaxation); bare-metal, CSR, trap, boot or SBI code; vectorising or tuning a hot loop; and crashes at an instruction (SIGILL / SIGSEGV / SIGBUS at a pc). Use it even when the user never says "assembly" but asks about instructions, registers, encodings or what a compiler emitted. RISC-V RV64 (Linux, LP64D) has bundled, source-checked references; for other ISAs apply the same verify-with-the-toolchain workflow with facts from that ISA's vendor manual and ABI. Not for WebAssembly, JVM/.NET bytecode, or high-level crashes with no disassembly question.
+license: MIT
 compatibility: Needs a shell on Linux with binutils-riscv64-linux-gnu, qemu-user (or qemu-user-static) and gdb-multiarch; SKILL.md gives a route without sudo.
 ---
 
