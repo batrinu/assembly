@@ -33,6 +33,13 @@ if ! "$engine" image inspect "$image" >/dev/null 2>&1; then
     build >&2 || { echo "rv-docker: build failed; is the $engine daemon running?" >&2; exit 125; }
 fi
 tty=; [ -t 0 ] && [ -t 1 ] && tty=-t
+# Run as the calling user only where that is needed and safe: Docker on a Linux host, where files written by a
+# root container would be left root-owned. On macOS and Windows the VM's file sharing already maps them to the
+# desktop user (and a non-root container user can find the mount unwritable there); rootless podman maps root too.
+user=
+case "$(uname -s)-$(basename "$engine")" in
+    Linux-docker) user="-u $(id -u):$(id -g)" ;;
+esac
 # shellcheck disable=SC2086
-exec "$engine" run --rm -i $tty -u "$(id -u):$(id -g)" \
+exec "$engine" run --rm -i $tty $user \
     -v "$PWD":/work -w /work -v "$here":/opt/rv:ro $RV_DOCKER_ARGS "$image" "$@"

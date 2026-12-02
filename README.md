@@ -45,7 +45,12 @@ scripts/rv-docker.sh build
 scripts/rv-docker.sh check_examples.py SKILL.md references/*.md     # last line: 0 failing
 ```
 
-The container route was tested on an x86-64 Linux host only. It has not been run on a Mac yet; if it fails there, please open an issue with the output.
+The container route was tested on an x86-64 Linux host only. It has not been run on a Mac yet; if it fails there, please open an issue with the output. Notes for macOS, from documentation and not from a run:
+
+- Keep the skill folder and your project under your home folder. Docker Desktop shares `/Users` (and `/Volumes`, `/private`, `/tmp`, `/var/folders`) by default; other paths give `Mounts denied`.
+- Apple Silicon: the image is built for arm64. Ubuntu publishes arm64 builds of the RISC-V cross packages, so nothing is emulated except the RISC-V program itself.
+- colima: older releases mount the home folder read-only. If you see `Read-only file system`, make it writable in colima's mount settings.
+- The wrapper needs the `docker` or `podman` command. Apple's own `container` tool is not supported.
 
 ## Layout
 
