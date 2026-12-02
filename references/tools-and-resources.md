@@ -6,14 +6,14 @@ Not installed here, so documented from their own READMEs and never run: Spike, p
 ## Contents
 1. Which tool answers which question
 2. QEMU user mode (the runner available here)
-3. Spike/pk, Sail, riscv-opcodes, riscv-tests/arch-test (there are no sections 4-6: numbers kept so external pointers stay valid)
-7. Compiler Explorer (owner of all godbolt usage details)
-8. Teaching simulators (syscall conventions differ)
-9. Encoders/decoders and a second opinion (GNU vs LLVM)
-10. Specs: where they live, how to find the ratified one
-11. Extension naming and versioning
-12. Reading list
-13. Pitfalls checklist for hand-written RV64 asm
+3. Spike/pk, Sail, riscv-opcodes, riscv-tests/arch-test
+4. Compiler Explorer (owner of all godbolt usage details)
+5. Teaching simulators (syscall conventions differ)
+6. Encoders/decoders and a second opinion (GNU vs LLVM)
+7. Specs: where they live, how to find the ratified one
+8. Extension naming and versioning
+9. Reading list
+10. Pitfalls checklist for hand-written RV64 asm
 
 ## 1. Which tool answers which question
 
@@ -23,11 +23,11 @@ Not installed here, so documented from their own READMEs and never run: Spike, p
 | What did the hart do instruction by instruction? | QEMU `-d in_asm,cpu`, `-strace`, `-g` + gdb-multiarch | section 2 |
 | What must this instruction do, executably? | Sail `sail_riscv_sim` | section 3 |
 | M/S-mode, CSR, trap-handler code | Spike, or `qemu-system-riscv64 -M virt` | neither runnable here; mark examples `# check: none` |
-| Bits of instruction X / is this bit pattern valid? | `as -al`, `llvm-mc --show-encoding` / `--disassemble`, `riscv-opcodes` | sections 3, 9 |
-| Is the assembler or my reading wrong? | assemble with GNU as and llvm-mc, compare | section 9 |
-| Compiler's idiom for X | Compiler Explorer | section 7 |
-| Is extension X ratified? | Confluence "Ratified ISA Extensions" + docs.riscv.org | section 10 |
-| GUI stepping for a course | RARS, Ripes, Venus (non-Linux ecalls) | section 8 |
+| Bits of instruction X / is this bit pattern valid? | `as -al`, `llvm-mc --show-encoding` / `--disassemble`, `riscv-opcodes` | sections 3, 6 |
+| Is the assembler or my reading wrong? | assemble with GNU as and llvm-mc, compare | section 6 |
+| Compiler's idiom for X | Compiler Explorer | section 4 |
+| Is extension X ratified? | Confluence "Ratified ISA Extensions" + docs.riscv.org | section 7 |
+| GUI stepping for a course | RARS, Ripes, Venus (non-Linux ecalls) | section 5 |
 
 ## 2. QEMU user mode
 
@@ -90,7 +90,7 @@ None is installed here; none of their output may be claimed.
 | riscv-opcodes, https://github.com/riscv/riscv-opcodes | "enumerates standard RISC-V instruction opcodes and control and status registers" [S5]; `extensions/` ratified, `extensions/unratified/`; lines like `lui rd imm20 6..2=0x0D 1..0=3`; `make` writes `instr_dict.json` with `mask`, `match`, `variable_fields` [S5] | exact encoding of an instruction: `grep "^\s*<name>" extensions/rv* extensions/unratified/rv*` [S5] |
 | riscv-tests, https://github.com/riscv-software-src/riscv-tests; riscv-arch-test (ACT4), https://github.com/riscv/riscv-arch-test | riscv-tests: "unit tests for RISC-V processors", per-TVM asm (`rv64ui` = user integer), `RVTEST_PASS`/`RVTEST_FAIL` [S6]. arch-test: self-checking ELFs "intended to help test that a design faithfully implements the RISC-V specification", "not verification tests"; GCC 15/Binutils 2.44 or LLVM 22 "officially supported" (host binutils is 2.42) [S7] | read `rv64ui-*` sources for corner-case tests and the self-check idiom; run them to validate a simulator or core, not your program. riscv-tests caveat: "self-checks rely on correct functioning of the processor instructions used to implement the self check" [S6] |
 
-## 7. Compiler Explorer (godbolt.org)
+## 4. Compiler Explorer (godbolt.org)
 
 Owner of all godbolt usage details; other files point here.
 
@@ -109,11 +109,11 @@ f:
 - It compiles; it does not run your syscall program: `supportsExecute` is false for all 96 riscv C compilers on 2026-12-02 (343 non-RISC-V C compilers report true, so the field is real; the C++ list has the same 96, none executable) [E: `https://godbolt.org/api/compilers/c?fields=id,instructionSet,supportsExecute`]. Pass `-march` explicitly (pitfall 1).
 - Source sent to godbolt.org leaves the machine: send minimal reduced examples, never project code.
 
-## 8. Teaching simulators: RARS, Venus, Ripes
+## 5. Teaching simulators: RARS, Venus, Ripes
 
 Their `ecall` ABIs are SPIM/MARS-style, not Linux: RARS takes the number in `a7` with print_int = 1 and print_string = 4 [S10]; so does the Ripes 2.0.0 table (2.1.0+ is documented only in the app) [S14]; Venus takes it in `a0` [S12]; Linux numbers are in `a7` with write 64, exit 93 [S31][S33]. The concrete collision: RARS `a7=4` is Linux `io_getevents` and `a7=1` is `io_destroy` [S33], so a RARS-style program under QEMU prints nothing and exits 38 (-ENOSYS) [E: `li a7,4; ecall; neg a0,a0; li a7,93; ecall` under `qemu-riscv64-static -strace` printed `io_getevents(0,0,0,0,0,0) = -1 errno=38`; real Linux would return its own errno for those arguments, `unverified`]. RARS's "all registers besides the output are guaranteed not to change" [S10] is its documented rule; on Linux the result is in `a0` only, while syscall(2) lists `a0` and `a1` as return registers [S31], so keep no live data in `a1` (pitfall 6). Use them to single-step in a GUI, never as an oracle for Linux behaviour.
 
-## 9. Encoders/decoders and a second opinion
+## 6. Encoders/decoders and a second opinion
 
 | Tool | Does | Limits |
 |---|---|---|
@@ -149,7 +149,7 @@ Same semantics, different `li` expansion (GNU `addiw`+`slli`, LLVM `li`+`slli`) 
 
 LLVM targets the ratified spec ("LLVM aims to implement the most recent ratified version") but carries `experimental-` extensions with "no compatibility promised between versions" [S47].
 
-## 10. Specs: where they live, how to find the ratified one
+## 7. Specs: where they live, how to find the ratified one
 
 | Need | Location | Src |
 |---|---|---|
@@ -171,7 +171,7 @@ Is extension X ratified, and at what version?
 4. Cross-check what your tool implements: Spike/Sail READMEs list versions [S1][S4]; unratified ones sit behind flags (Sail `--enable-experimental-extensions` [S4]) or `experimental-` prefixes in LLVM [S47].
 5. A GitHub-release PDF of the manual is a draft; "Official versions ... are available at the RISC-V International website" [S22].
 
-## 11. Extension naming and versioning
+## 8. Extension naming and versioning
 
 Rules from the unprivileged manual's naming chapter [S23] and toolchain conventions [S26].
 
@@ -191,13 +191,13 @@ Rules from the unprivileged manual's naming chapter [S23] and toolchain conventi
 - `G` = `IMAFDZicsr_Zifencei` [S23]; toolchains: `IMAFD_Zicsr_Zifencei` for spec 20190608 or later, `IMAFD` for 2.2 or earlier [S26]. GNU as 2.42: `-march=rv64g` and `-march=rv64g_zicsr_zifencei` both record `rv64i2p0_m2p0_a2p0_f2p0_d2p0_zmmul1p0` (no `zicsr`/`zifencei`); `-march=rv64gcv_zba` records `v1p0` plus implied `zve*`/`zvl*` [E]. Spell `_zicsr_zifencei` out anyway (pitfall 2).
 - `rv32i_zicsrzifence` is read as one extension named `zicsrzifence` [S26]; GNU as 2.42 agrees: `rv64gc_zicsrzifencei: unknown prefixed ISA extension `zicsrzifencei'` [E].
 - Profile names in `-march`: current GNU docs say `-march=RVI20U64` is valid [S28]; toolchain conventions define `-march=rva22u64` = `rv64gcb_zic64b_zicbom_...` [S26]. GNU as 2.42 rejects both (`rva22u64: ISA string must begin with rv32 or rv64`, `RVA22U64: ISA string cannot contain uppercase letters`) [E]. Web docs describe the newest binutils, not the installed one: spell out the ISA string.
-- Ratified vs draft vs vendor: ratified = Confluence list and volume prefaces (section 10); draft = GitHub drafts, LLVM `experimental-*`, Sail's experimental flag; vendor = `X`. What an object was built for: `readelf -A x.o` [S27][S28].
+- Ratified vs draft vs vendor: ratified = Confluence list and volume prefaces (section 7); draft = GitHub drafts, LLVM `experimental-*`, Sail's experimental flag; vendor = `X`. What an object was built for: `readelf -A x.o` [S27][S28].
 
-## 12. Reading list
+## 9. Reading list
 
 | Resource | Use |
 |---|---|
-| RISC-V ISA manual, docs.riscv.org | normative; section 10 |
+| RISC-V ISA manual, docs.riscv.org | normative; section 7 |
 | RISC-V Assembly Programmer's Manual, https://github.com/riscv-non-isa/riscv-asm-manual | pseudo-instruction expansions, directives, relocation functions [S27] |
 | GNU as RISC-V chapter, https://sourceware.org/binutils/docs/as/RISC_002dV_002dDependent.html (sub-pages Options/Directives) | `-march`, `.option`, `.insn`, `.attribute` [S28][S29] |
 | psABI `riscv-cc.adoc` | calling convention, register roles [S25] |
@@ -208,7 +208,7 @@ Rules from the unprivileged manual's naming chapter [S23] and toolchain conventi
 | riscv-gnu-toolchain, https://github.com/riscv-collab/riscv-gnu-toolchain | build gcc/binutils/newlib [S55] |
 | riscv-unified-db, https://riscv.github.io/riscv-unified-db/ | structured spec data (ACT4 consumes it) [S7][S56] |
 
-## 13. Pitfalls checklist for hand-written RV64 asm
+## 10. Pitfalls checklist for hand-written RV64 asm
 
 One row per pitfall; the owner file holds the detail and proof. Keys: isa = `isa-rv64.md`, abi = `abi-calling-convention.md`, asm = `assembler-gas-llvm.md`, linux = `linux-userspace.md`, vec = `vector-and-performance.md`.
 
@@ -217,7 +217,7 @@ One row per pitfall; the owner file holds the detail and proof. Keys: isa = `isa
 | 1 | `as` default arch is `rv64imafd`+`zmmul`: no C, no Zba, no V; configure-time (`--with-arch`), differs between builds | always pass `-march=...` (underscore-separated) | [E] readelf -A; [S28][S26] | asm "`-march`, `-mabi`, CLI" |
 | 2 | Zicsr/Zifencei are not gated by GNU as 2.42 (default ISA spec) or LLVM: `csrr`, `fence.i` assemble under `rv64i`; `-march=rv64g` does not record them | still list `_zicsr_zifencei` (`G` includes them [S23]; LLVM calls ungated behaviour a variance [S47]) | [E][S47][S23][S26] | asm "GNU as vs LLVM integrated assembler" |
 | 3 | With C enabled GNU as silently compresses (`lw a2,8(sp)` became 2 bytes); `objdump` prints compressed ops without `c.` | `.option push` / `norvc` / `pop` for size-sensitive regions | [E][S29][S26] | isa "C extension" |
-| 4 | `objdump -D -b binary` cannot decode V/Zb* (`.insn`) | `llvm-mc --disassemble -mattr=+v` or an ELF built with the right `-march` | [E][S26][S48] | section 9 |
+| 4 | `objdump -D -b binary` cannot decode V/Zb* (`.insn`) | `llvm-mc --disassemble -mattr=+v` or an ELF built with the right `-march` | [E][S26][S48] | section 6 |
 | 5 | `.align n` is log2 bytes on RISC-V (`.align 3` = 8) | `.p2align` / `.balign 8` | [S27][S29][E] | asm "Directives" |
 | 6 | Linux syscall: number `a7`, args `a0..a5`, result in `a0` only; the kernel restores `a1-a7`, but syscall(2) also lists `a1` as a second return register, so keep no live data in `a1` across a call you have not checked; x86-64 and teaching-sim numbers are wrong (write 64, exit 93, exit_group 94, openat 56, no `open`) | follow the table; RARS's "registers do not change" rule does not carry over | [S31][S33][S10]; kernel restore of `a1-a7`: linux file, "Syscall ABI" | linux "Syscall ABI", "Syscall numbers" |
 | 7 | Errors are negative errno in `a0` (no flag register): glibc "Linux indicates errors by setting a0 to a value between -1 and -4095" [S63]; `write(99,..)` gave -9, unknown number -38 | test `a0` in -4095..-1 right after `ecall` | [S63][S31][E] | linux "Syscall ABI" |
@@ -242,10 +242,10 @@ One row per pitfall; the owner file holds the detail and proof. Keys: isa = `isa
 | 26 | QEMU `-cpu rv64` lacks V (SIGILL); linux-user default is `max`; qemu-user emulates Linux syscalls, not a platform | run with `-cpu max` (the checker does) | [S44][S43][E] | linux "qemu-user" |
 | 27 | Vector state is unspecified across syscalls: "vector registers are clobbered by system calls" [S34]; V spec appendix ("Not authoritative - Placeholder Only"): "Executing a system call causes all caller-saved vector registers (v0-v31, vl, vtype) and vstart to become unspecified" [S42]; glibc's wrapper clobbers v0-v31, vl, vtype, vxrm, vxsat [S63] | re-run `vsetvli` and reload vectors after any `ecall` | [S34][S42][S63] | vec "Calls and state across calls" |
 | 28 | `vtype.vill` reset is only a recommendation; QEMU-user ran `vadd.vv` before any `vsetvli` without trapping | always `vsetvli` first; with `vill` set a vector op "will raise an illegal-instruction exception" | [S41][E] | vec "qemu-user is not hardware" |
-| 29 | Teaching-sim ecall numbers (RARS/Ripes `a7=4`, Venus `a0=4`) are wrong on Linux and fail silently | section 8 | [S33][S10][S12][E] | section 8 |
+| 29 | Teaching-sim ecall numbers (RARS/Ripes `a7=4`, Venus `a0=4`) are wrong on Linux and fail silently | section 5 | [S33][S10][S12][E] | section 5 |
 | 30 | A passing ACT or riscv-tests run is not a certificate for your asm | treat as simulator/core validation only | [S7][S6] | section 3 |
-| 31 | Draft manual != ratified manual (the naming chapter differs between `main` and v20260120); LLVM and Sail implement draft items | use the section 10 procedure before relying on an extension | [S22][S62][S23][S47][S4] | section 10 |
-| 32 | Online tool docs track the newest release; installed binutils 2.42 rejects profile names in `-march` that GNU docs allow | test the flag on the installed tool; spell out the ISA string | [S28][E] | section 11 |
+| 31 | Draft manual != ratified manual (the naming chapter differs between `main` and v20260120); LLVM and Sail implement draft items | use the section 7 procedure before relying on an extension | [S22][S62][S23][S47][S4] | section 7 |
+| 32 | Online tool docs track the newest release; installed binutils 2.42 rejects profile names in `-march` that GNU docs allow | test the flag on the installed tool; spell out the ISA string | [S28][E] | section 8 |
 
 Self-check of the register-level pitfalls above; exits 0 only if every claim holds (exit code = index of the first failed check):
 

@@ -75,5 +75,5 @@ else
     "$qemu" -cpu "$cpu" "$exe" "$@"
 fi
 rc=$?
-if [ $rc -gt 128 ]; then echo "exit=$rc (signal $((rc - 128)) if the guest was killed, else a plain exit status)"; else echo "exit=$rc"; fi
+if [ $rc -gt 128 ] && [ $rc -le 192 ]; then echo "exit=$rc (signal $((rc - 128)) if the guest was killed, else a plain exit status)"; else echo "exit=$rc"; fi
 exit $rc

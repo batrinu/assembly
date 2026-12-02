@@ -4,11 +4,12 @@
 First line of each block is a directive comment:
   # check: assemble [march=rv64gc]          must assemble with GNU as
   # check: run exit=N [stdout="text\\n"] [march=...] [cpu=max]
-                                             assemble, link (_start, no libc), run under qemu-user
+                                             assemble, link (_start, no libc), run under qemu-user;
+                                             a guest killed by signal S counts as exit=128+S (SIGSEGV = 139)
   # check: none <reason>                     skipped, reason required
 A block with no directive is a failure: unverified code does not belong in the skill.
 Needs riscv64-linux-gnu-as/ld and qemu-riscv64-static (or qemu-riscv64) on PATH.
-Exit status = number of failing blocks.
+Exit status = number of failing blocks (at most 125); 127 = a tool is missing.
 """
 import json, re, shutil, subprocess, sys, tempfile, pathlib
 
@@ -44,15 +45,26 @@ def check(code, tmp):
     except subprocess.TimeoutExpired:
         return "FAIL", "timeout after 10s"
     want_exit = int((re.search(r"exit=(\d+)", rest) or [None, "0"])[1])
-    if r.returncode != want_exit:
-        return "FAIL", f"exit {r.returncode}, want {want_exit}; stderr: {r.stderr.strip()[:200]}"
+    # qemu-user re-raises a fatal guest signal on itself, which subprocess reports as -signal;
+    # normalise to the shell convention (128+signal) so a crash example can be written as exit=139.
+    got_exit = 128 - r.returncode if r.returncode < 0 else r.returncode
+    if got_exit != want_exit:
+        return "FAIL", f"exit {got_exit}, want {want_exit}; stderr: {r.stderr.strip()[:200]}"
     so = re.search(r'stdout=("(?:[^"\\]|\\.)*")', rest)
     if so and r.stdout != json.loads(so.group(1)):
         return "FAIL", f"stdout {r.stdout!r}, want {json.loads(so.group(1))!r}"
-    return "PASS", f"exit={r.returncode}"
+    return "PASS", f"exit={got_exit}"
 
 
 def main(paths):
+    missing = [t for t in ("riscv64-linux-gnu-as", "riscv64-linux-gnu-ld") if not shutil.which(t)]
+    if not QEMU:
+        missing.append("qemu-riscv64-static|qemu-riscv64")
+    if missing:
+        print("check_examples: not on PATH: " + " ".join(missing), file=sys.stderr)
+        print("check_examples: install: sudo apt install binutils-riscv64-linux-gnu qemu-user-static"
+              " (no sudo: see SKILL.md section 2)", file=sys.stderr)
+        return 127
     fails = 0
     for p in paths:
         text = pathlib.Path(p).read_text()
@@ -67,4 +79,5 @@ def main(paths):
 
 
 if __name__ == "__main__":
-    sys.exit(min(main(sys.argv[1:]), 255))
+    rc = main(sys.argv[1:])
+    sys.exit(rc if rc == 127 else min(rc, 125))

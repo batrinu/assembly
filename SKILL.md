@@ -12,7 +12,7 @@ The reader of the output is a staff engineer. Give the finding and its evidence,
 
 ## 1. The core loop
 
-1. **Look up** every non-obvious fact in the reference file for the topic (table in section 6). If it is not there, open the primary spec (`references/tools-and-resources.md` section 10 says where each one lives) and quote the line.
+1. **Look up** every non-obvious fact in the reference file for the topic (table in section 6). If it is not there, open the primary spec (`references/tools-and-resources.md` section 7 says where each one lives) and quote the line.
 2. **Write** the smallest program that exercises the code: a `_start` that calls it, checks results, and reports through the exit status (template in section 3). Exit status is 8 bits (`exit(300)` is 44), so fold wide results to 0/1 or small codes.
 3. **Assemble** with an explicit `-march` (the local build's default is `rv64g`, no C, no B, no V). Assembler errors are information: `references/assembler-gas-llvm.md` section 10 decodes them.
 4. **Disassemble** with `objdump -dr -M no-aliases`. The default view prints pseudo-instructions and hides whether a `c.*` 16-bit form, a `gp`-relative rewrite, or an inverted-branch-plus-`jal` was emitted. Read what was really produced, not what was written.
@@ -36,22 +36,14 @@ Packages (`references/linux-userspace.md` section 7; these are Ubuntu noble 24.0
 $ sudo apt install binutils-riscv64-linux-gnu qemu-user-static gdb-multiarch
 ```
 
-No-sudo fallback, proven on Ubuntu noble (same section): `apt-get download` works unprivileged and `dpkg -x` only unpacks.
-
-```console
-$ mkdir -p ~/rv/debs && cd ~/rv/debs && apt-get download binutils-riscv64-linux-gnu qemu-user-static gdb-multiarch libc6-riscv64-cross libc6-dev-riscv64-cross libgcc-13-dev-riscv64-cross
-$ for d in *.deb; do dpkg -x "$d" ~/rv/root; done
-$ export PATH=~/rv/root/usr/bin:$PATH LD_LIBRARY_PATH=~/rv/root/usr/lib/x86_64-linux-gnu
-```
-
-`LD_LIBRARY_PATH` is required because the cross `as`/`ld` load `libbfd-2.42-riscv64.so` from inside the binutils deb. There is no riscv gcc in that fallback; the bundled examples are pure assembly with `_start` and raw syscalls for that reason.
+No-sudo fallback, proven on Ubuntu noble: `apt-get download` the packages above (unprivileged), unpack each with `dpkg -x DEB ~/rv/root`, then put `~/rv/root/usr/bin` on `PATH` and `~/rv/root/usr/lib/x86_64-linux-gnu` on `LD_LIBRARY_PATH` (the cross `as`/`ld` load `libbfd-2.42-riscv64.so` from inside the binutils deb). The exact commands and the limits of this route (`gdb-multiarch` needs host libraries, no gcc) are in `references/linux-userspace.md` section 7. With no riscv gcc there, the bundled examples are pure assembly with `_start` and raw syscalls.
 
 No toolchain at all and none can be installed: say so in the answer, still look every fact up in the references, mark the code `unverified (not assembled or run)`, and give the user the exact command to check it.
 
 Two helper scripts live in `scripts/` next to this file:
 
 - `scripts/rv-run.sh [-m MARCH] [-c CPU] [-d] [-R] [-k] [-g PORT] prog.s|prog.S [args]`: assemble (with `-g`), link, run under qemu-user, print `exit=N` (`128+signal` when the guest is killed) and exit with it. A `.S` file first goes through the host C preprocessor (`cpp`, else `gcc -E`, as `-x assembler-with-cpp -undef`, so host macros such as `linux` stay undefined; `references/assembler-gas-llvm.md` section 12). `-d` prints the linked `objdump -dr -M no-aliases`; `-R` links with `--no-relax`; `-g PORT` waits for gdb and prints the `gdb-multiarch` command to attach; `-k` keeps the build directory (`-g` implies it) and prints the `rm -rf` line that removes it. Exit codes: 125 cpp or `as` failed, 126 `ld` failed, 127 a tool is missing (the message names the packages above; a `.S` with no `cpp`/`gcc` also gives 127), otherwise the program's status.
-- `scripts/check_examples.py FILE.md...`: assembles, links and runs every fenced `asm` block in Markdown files. The first line of each block must be a directive: `# check: assemble [march=...]`, `# check: run exit=N [stdout="..."] [march=...] [cpu=...]`, or `# check: none <reason>` (only when it truly cannot run here, e.g. M-mode code with no `qemu-system`). Default `-march` is `rv64gcv_zba_zbb_zbs`, default CPU `max`. Use it on any asm you write into a document, including edits to this skill.
+- `scripts/check_examples.py FILE.md...`: assembles, links and runs every fenced `asm` block in Markdown files. The first line of each block must be a directive: `# check: assemble [march=...]`, `# check: run exit=N [stdout="..."] [march=...] [cpu=...]` (a guest killed by a signal is `exit=128+signal`, so a SIGSEGV example is `exit=139`), or `# check: none <reason>` (only when it truly cannot run here, e.g. M-mode code with no `qemu-system`). Default `-march` is `rv64gcv_zba_zbb_zbs`, default CPU `max`. Use it on any asm you write into a document, including edits to this skill.
 
 The `[E]` facts in the references were measured with GNU binutils 2.42, QEMU 8.2.2 and GDB 15.1. Check `--version` on the user's tools; when it differs, re-run the relevant check before relying on a toolchain-specific `[E]` claim.
 
@@ -141,7 +133,7 @@ Each line is a summary; the cited section has the source and the proof. Re-read 
 | `sp` is 16-byte aligned at entry and throughout; there is no red zone; `s0`-`s11`, `sp` (and `fs0`-`fs11` under lp64d) are callee-saved; `gp`/`tp` are not yours to change | abi 1, 5 |
 | A hand-written function that saves `ra` needs `.cfi_*`, or gdb `bt`/`finish` stop at it on unusual prologues | abi 12; debugging 5 |
 | Linux syscalls: `ecall`, number in `a7`, args `a0`-`a5`, result in `a0` only (the kernel restores `a1`-`a7`, but syscall(2) also lists `a1` as a return register: keep no live data in `a1`), error = `a0` in [-4095, -1] (`li t0, -4095; bgeu a0, t0, err`); numbers are the generic table (`write` 64, `openat` 56, `exit_group` 94; no `open`, `fork`, `stat`, `dup2`); an x86-64 number silently runs a different call | linux-userspace 1, 2, 9 |
-| At `_start` only `sp` is meaningful: argc at `0(sp)`, argv at `8(sp)`; `a0` is not argc; `_start` cannot `ret` | linux-userspace 3; tools 13 |
+| At `_start` only `sp` is meaningful: argc at `0(sp)`, argv at `8(sp)`; `a0` is not argc; `_start` cannot `ret` | linux-userspace 3; tools 10 |
 | Vector state (`v0`-`v31`, `vl`, `vtype`, `vxrm`, `vxsat`) is caller-saved across calls and discarded by Linux (master; first kernel version unverified) at every `ecall` (`vtype` comes back `vill`); qemu-user does not model the discard | vector 8, 9; linux-userspace 1 |
 | `vsetvli x0, x0, ...` keeps `vl`, which is 0 in a fresh process; write `ta`/`ma` or `tu`/`mu` explicitly (as 2.42 silently defaults to `tu, mu`); agnostic means "old value or all ones", never zero; only VLEN >= 128 is guaranteed | vector 3, 4, 10 |
 | `fcvt.w.s` without a rounding operand uses `frm` (dynamic), not truncation: write `rtz` for C casts; a narrow FP value not NaN-boxed reads as NaN | isa-rv64 7 |

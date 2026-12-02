@@ -1,7 +1,7 @@
 # RV64 unprivileged ISA: assembly reference
 
 Scope: RV64I, M, A, F, D, C, Zicsr, Zifencei, Zicond, Zba/Zbb/Zbs for Linux LP64D. Not covered: V (`vector-and-performance.md`), privileged (`privileged-and-bare-metal.md`), RV32-only items.
-Markers: `[S<n>]` = sourced, verbatim quote in `isa.sources.md`. `[E]` = proven with GNU as/ld/objdump 2.42 and qemu-riscv64 8.2.2 `-cpu max` (the command or the adjacent `asm` block is the proof). `unverified` = no source, do not rely on it. Spec text: `riscv-isa-manual/src/unpriv/*.adoc`, rendered at docs.riscv.org/reference/isa/ (latest = v20260120 when written) [S29]; Zba/Zbb/Zbs semantics: `riscv/riscv-bitmanip` [S19].
+Markers: `[S<n>]` = sourced, verbatim quote in `sources/isa.sources.md`. `[E]` = proven with GNU as/ld/objdump 2.42 and qemu-riscv64 8.2.2 `-cpu max` (the command or the adjacent `asm` block is the proof). `unverified` = no source, do not rely on it. Spec text: `riscv-isa-manual/src/unpriv/*.adoc`, rendered at docs.riscv.org/reference/isa/ (latest = v20260120 when written) [S29]; Zba/Zbb/Zbs semantics: `riscv/riscv-bitmanip` [S19].
 
 ## Contents
 1 Model (registers, extensions, -march, length) | 2 Formats and immediates | 3 RV64I (list, *W rules, pseudos, constants, reach, memory, syscalls) | 4 No flags: overflow/carry | 5 M | 6 A (6.1 memory ordering, fences) | 7 F/D | 8 C | 9 Zicsr/Zifencei | 10 Zicond | 11 Zba/Zbb/Zbs | 12 From flags-based ISAs | 13 Pitfalls | 14 Further reading

@@ -4,6 +4,8 @@ Markers: `[Sn]` = sourced, quote in `sources/linux.sources.md`. `[E]` = proven b
 (binutils 2.42, qemu-user 8.2.2, gdb 15.1; command shown or the adjacent example). `unverified` = no source, no test.
 RV64 / LP64D / Linux; kernel facts are from the live `master` tree and may move (numbers do not).
 
+Contents: 1 Syscall ABI | 2 Syscall numbers | 3 Process entry state and initial stack | 4 Runnable programs | 5 Feature detection | 6 libc interop | 7 Toolchain on Debian / Ubuntu / Mint | 8 qemu-user | 9 Pitfalls | 10 Further reading
+
 ## 1. Syscall ABI
 
 **The one rule: the result is in `a0` only; the kernel restores `a1`-`a7`. `syscall(2)` also lists `a1` as a second return register, so do not keep live data in `a1` across a call you have not checked.** [S1] [S3] [S5] [S6]

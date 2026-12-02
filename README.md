@@ -2,7 +2,7 @@
 
 An agent skill for working with assembly language: writing it, reading disassembly, debugging at instruction level, vectorising, and bare-metal code. RISC-V RV64 on Linux is the architecture with bundled references. It follows the open [Agent Skills](https://agentskills.io) format (a folder with a `SKILL.md`), so it is not tied to one product.
 
-Its rule: nothing is stated from memory. Every fact in `references/` carries a marker that resolves to a URL and a verbatim quote in `sources/`, or was proven by running the toolchain, or is labelled `unverified`. Every code example is assembled, and run where it can be, by `scripts/check_examples.py`.
+Its rule: nothing is stated from memory. Every fact in `references/` carries a marker that resolves to a URL and a verbatim quote in `sources/`, or was proven by running the toolchain, or is labelled `unverified`. Every `asm` block is assembled, and run where it can be, by `scripts/check_examples.py`. `console` and `text` blocks are captured transcripts: the checker does not re-run them.
 
 ## Install
 
@@ -15,7 +15,7 @@ The folder must be named `assembly`, matching the `name` in `SKILL.md`.
 | Any other agent | Wherever it loads Agent Skills from. If it has no skills support, tell it to read `SKILL.md` first and to open the files under `references/` as that file directs. |
 
 ```sh
-git clone <this-repo-url> ~/.claude/skills/assembly
+git clone https://github.com/batrinu/assembly ~/.claude/skills/assembly
 ```
 
 The agent needs a shell: the skill works by assembling and running code, not by reading alone.
