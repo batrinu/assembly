@@ -9,6 +9,12 @@ First line of each block is a directive comment (`#` in asm blocks, `//` in c bl
                                              asm: assemble, link (_start, no libc), run under qemu-user
                                              c:   compile and link with -static (cflags="..." adds options), run
                                              a guest killed by signal S counts as exit=128+S (SIGSEGV = 139)
+  # check: system exit=N [stdout="..."] [march=...]
+                                             asm, bare metal: assemble, link at 0x80000000 (entry _start), run as
+                                             `qemu-system-riscv64 -machine virt -bios none -kernel`; the program ends
+                                             by writing to the sifive_test device at 0x100000 (0x5555 = exit 0,
+                                             (N << 16) | 0x3333 = exit N); stdout is the UART at 0x10000000.
+                                             Reported as SKIP when qemu-system-riscv64 is not installed.
   # check: none <reason>                     skipped, reason required
 A block with no directive is a failure: unverified code does not belong in the skill.
 Needs riscv64-linux-gnu-as/ld and qemu-riscv64-static (or qemu-riscv64) on PATH. c blocks also need
@@ -21,6 +27,7 @@ import json, re, shlex, shutil, subprocess, sys, tempfile, pathlib
 DEFAULT_MARCH = "rv64gcv_zba_zbb_zbs"
 QEMU = shutil.which("qemu-riscv64-static") or shutil.which("qemu-riscv64")
 GCC = shutil.which("riscv64-linux-gnu-gcc")
+QSYS = shutil.which("qemu-system-riscv64")
 BLOCK = re.compile(r"^```(asm|c)(?![A-Za-z0-9_+])[^\n]*\n(.*?)^```", re.S | re.M)
 STR = r'"(?:[^"\\]|\\.)*"'
 
@@ -38,9 +45,12 @@ def build_asm(mode, rest, code, tmp):
         return None, ("FAIL", "as: " + r.stderr.strip())
     if mode == "assemble":
         return None, ("PASS", "assembles")
-    if mode != "run":
+    if mode not in ("run", "system"):
         return None, ("FAIL", f"unknown mode {mode} for an asm block")
-    r = run(["riscv64-linux-gnu-ld", "-o", exe, obj])
+    if mode == "system" and not QSYS:
+        return None, ("SKIP", "qemu-system-riscv64 not on PATH (block assembles)")
+    link = ["-Ttext=0x80000000", "-e", "_start"] if mode == "system" else []
+    r = run(["riscv64-linux-gnu-ld", *link, "-o", exe, obj])
     if r.returncode:
         return None, ("FAIL", "ld: " + r.stderr.strip())
     return exe, None
@@ -84,8 +94,13 @@ def check(lang, code, tmp):
         return verdict
     plain = re.sub(r"\w+=" + STR, "", rest)          # options outside quoted values
     cpu = (re.search(r"cpu=(\S+)", plain) or [None, "max"])[1]
+    if mode == "system":
+        cmd = [QSYS, "-machine", "virt", "-bios", "none", "-display", "none", "-monitor", "none",
+               "-serial", "stdio", "-kernel", exe]
+    else:
+        cmd = [QEMU, "-cpu", cpu, exe]
     try:
-        r = run([QEMU, "-cpu", cpu, exe], timeout=10)
+        r = run(cmd, timeout=10, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return "FAIL", "timeout after 10s"
     want_exit = int((re.search(r"exit=(\d+)", plain) or [None, "0"])[1])
