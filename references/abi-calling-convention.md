@@ -456,6 +456,8 @@ $ readelf --debug-dump=frames x                 # CFI: CIE/FDE, DW_CFA_* with DW
 LP64 sizes/alignments (bytes) [S16] [S14]: `char`/`bool` 1/1, `short` 2/2, `int` 4/4, `long`/`long long`/pointer 8/8, `float` 4/4, `double` 8/8, `long double` and `__int128` 16/16, `wchar_t` 4/4 (Linux, signed). "Structs and unions are aligned to the alignment of their most strictly aligned member. The size of any object is a multiple of its alignment." [S16] Field offset = running offset rounded up to the field's alignment: the ordinary C rule, not restated in the psABI text read here, so `unverified` on RISC-V (no RISC-V C compiler available; x86-64 host gcc `offsetof` gives the same numbers for these types [E]).
 
 ```c
+// check: compile
+#include <stdint.h>
 struct rec { uint8_t kind; uint16_t port; uint32_t id; uint64_t val; uint8_t flag; };
 /* offsets 0 2 4 8 16; sizeof 24 (7 bytes tail padding); alignof 8 */
 ```

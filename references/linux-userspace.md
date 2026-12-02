@@ -397,7 +397,7 @@ Keys (`asm/hwprobe.h`) [S26]:
 IMA_EXT_0 bits (up to ZICOND; bits 36-63 ZIHINTPAUSE .. ZICFILP are in `hwprobe.h`) [S26]: FD 0, C 1, V 2, ZBA 3, ZBB 4, ZBS 5, ZICBOZ 6, ZBC 7, ZBKB 8, ZBKC 9, ZBKX 10, ZKND 11, ZKNE 12, ZKNH 13, ZKSED 14, ZKSH 15, ZKT 16, ZVBB 17, ZVBC 18, ZVKB 19, ZVKG 20, ZVKNED 21, ZVKNHA 22, ZVKNHB 23, ZVKSED 24, ZVKSH 25, ZVKT 26, ZFH 27, ZFHMIN 28, ZIHINTNTL 29, ZVFH 30, ZVFHMIN 31, ZFA 32, ZTSO 33, ZACAS 34, ZICOND 35.
 Per-extension meaning: the kernel hwprobe page [S25]. A clear bit can mean the kernel predates that bit rather than "hardware lacks it" (unverified for hwprobe bits; the `/proc/cpuinfo` analogue is documented [S27]): probe a key first, `key == -1` = unknown to this kernel.
 
-Read IMA_EXT_0 and exit with its low byte (255 if hwprobe fails, e.g. `-ENOSYS`, or the key is unknown):
+Read IMA_EXT_0 and exit with its FD, C, ZBA, ZBB, ZBS bits (mask 0x3b; 255 if hwprobe fails, e.g. `-ENOSYS`, or the key is unknown):
 
 ```asm
 # check: run exit=59 cpu=rv64
@@ -422,14 +422,14 @@ _start:
         ld   t1, 0(sp)
         bltz t1, fail           # key came back -1: unknown to this kernel
         ld   a0, 8(sp)
-        andi a0, a0, 0xff       # low byte of IMA_EXT_0
+        andi a0, a0, 0x3b       # FD|C|ZBA|ZBB|ZBS: newer emulators and kernels set more bits
         j    out
 fail:   li   a0, 255
 out:    li   a7, SYS_exit_group
         ecall
 ```
 
-qemu-user 8.2.2 implements it: low byte 0x3b = 59 for `-cpu rv64` (FD, C, ZBA, ZBB, ZBS; asserted above), 0x3f = 63 for `-cpu max` and the default (adds V), 3 for `rv64,zba=false,zbb=false,zbs=false` and `sifive-u54` [E].
+qemu-user 8.2.2 implements it: low byte 0x3b = 59 for `-cpu rv64` (FD, C, ZBA, ZBB, ZBS; asserted above through the mask), 0x3f = 63 for `-cpu max` and the default (adds V); QEMU 10.2.1 reports low byte 0xfb for `-cpu rv64` (also ZICBOZ and ZBC), which is why the example masks [E]; 3 for `rv64,zba=false,zbb=false,zbs=false` and `sifive-u54` [E].
 
 vDSO fast path: `__vdso_riscv_hwprobe` (version node `LINUX_4.15`) has the syscall's signature, answers from values cached in the vDSO data page for the all-CPUs case, and with `flags != 0` or a CPU mask on heterogeneous CPUs "defer[s] to the syscall". [S29] [S31] glibc's table lists it as `HAVE_RISCV_HWPROBE "__vdso_riscv_hwprobe"`. [S6]
 
@@ -505,7 +505,7 @@ $ G=/usr/lib/gcc-cross/riscv64-linux-gnu/13
 $ riscv64-linux-gnu-ld -static -o hl_static $R/lib/crt1.o $R/lib/crti.o hl.o --start-group $R/lib/libc.a $G/libgcc.a $G/libgcc_eh.a --end-group $R/lib/crtn.o && qemu-riscv64-static ./hl_static x   # hello from libc, argc=2
 ```
 
-- With `gcc-riscv64-linux-gnu` installed, `riscv64-linux-gnu-gcc hl.s -o hl` (`-static` for static) does this automatically (unverified: no riscv gcc here).
+- With `gcc-riscv64-linux-gnu` installed, `riscv64-linux-gnu-gcc hl.s -o hl` (`-static` for static) does this automatically [E] (gcc 13.3.0; `c-and-inline-asm.md` section 2).
 
 ### 6.3 Being called from C
 
@@ -529,7 +529,7 @@ sum_u32:
         .size sum_u32, .-sum_u32
 ```
 
-An asm harness called it with `{0xffffffff, 0x80000000, 5}` and got the correct 64-bit sum (`lwu` zero-extends) [E]; the checker block only assembles it. C side: `uint64_t sum_u32(const uint32_t *p, size_t n);`, build `riscv64-linux-gnu-gcc main.c sum.s -o t && qemu-riscv64-static -L /usr/riscv64-linux-gnu ./t` (unverified: no riscv gcc here).
+An asm harness called it with `{0xffffffff, 0x80000000, 5}` and got the correct 64-bit sum (`lwu` zero-extends) [E]; the checker block only assembles it. C side: `uint64_t sum_u32(const uint32_t *p, size_t n);`, build `riscv64-linux-gnu-gcc main.c sum.s -o t && qemu-riscv64-static -L /usr/riscv64-linux-gnu ./t` [E] (gcc 13.3.0, also with `-static`; `c-and-inline-asm.md` section 2).
 
 ## 7. Toolchain on Debian / Ubuntu / Mint
 
@@ -562,6 +562,21 @@ $ R=~/rv/root/usr/riscv64-linux-gnu        # sysroot for qemu -L and ld
 - **`gdb-multiarch` is different: this route only works if the host already has its shared-library dependencies** (readline, ncurses, zlib, ... around 50 libraries); the deb's extracted tree supplies none of them, so a missing one needs `apt` with root (unpacking that library's own deb as above is untested). Check first: `ldd $(command -v gdb-multiarch) | grep 'not found'`; any output line is a missing host library, no output means it will run. Here: no `not found` line, and no library resolved from the extracted tree [E].
 - The cross libc/libgcc/kernel-header debs are `_all.deb`, so they download on any host arch [E]. Extracted sysroot: `usr/riscv64-linux-gnu/lib/{crt1.o,crti.o,crtn.o,libc.so,libc.so.6,libc.a,ld-linux-riscv64-lp64d.so.1,...}`; `libgcc.a`/`libgcc_eh.a` in `usr/lib/gcc-cross/riscv64-linux-gnu/13/` [E].
 - Not covered by this fallback: `gcc` (needs `gcc-13-riscv64-linux-gnu`, `cpp-*`, `libgcc-s1`, `cc1`; unverified).
+
+### Hosts without these packages: container route [E]
+
+QEMU's user-mode emulator is supported on Linux and BSD hosts only [S65], so on macOS or Windows `qemu-riscv64` cannot run natively. The skill's `Dockerfile` (Ubuntu 24.04, the packages of the table above including riscv gcc) and `scripts/rv-docker.sh` cover those hosts and any Linux distribution without the apt packages:
+
+```console
+$ scripts/rv-docker.sh rv-run.sh -d prog.s                  # first use builds the image (about 1 GB, needs network)
+$ scripts/rv-docker.sh sh -c 'riscv64-linux-gnu-gcc -O2 -static t.c -o t && qemu-riscv64-static ./t'
+$ scripts/rv-docker.sh check_examples.py notes.md
+```
+
+- The current directory is mounted at `/work`; files outside it are not visible. The container runs with the caller's uid and gid (`-u`), so that outputs are not left root-owned (tested only as root, where it makes no difference: `unverified` for other users).
+- gdb: start `rv-run.sh -g PORT prog.s &` and `gdb-multiarch -batch ...` in the same `rv-docker.sh sh -c '...'` shell; a backtrace and `info registers` at a breakpoint worked this way [E].
+- Proven on an x86-64 Linux host with Docker 29.9.3: build, `rv-run.sh` on `.s` and `.S`, a SIGSEGV example (exit 139), gcc, gdb, and all checker blocks (0 failing) [E]. Not run on macOS or on an arm64 host: `unverified` there (the image would be the arm64 Ubuntu build of the same packages).
+- Newer base: `RV_BASE=ubuntu:26.04 RV_IMAGE=assembly-riscv:2604 scripts/rv-docker.sh build` gives binutils 2.46, QEMU 10.2.1, gdb 17.1, gcc 15.2. Ubuntu 26.04 has no `qemu-user-static` candidate: the emulator is in `qemu-user` and the binary is `qemu-riscv64` [E]. All checker blocks pass there too [E].
 
 ## 8. qemu-user
 

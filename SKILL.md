@@ -1,11 +1,11 @@
 ---
-name: assembly
-description: Write, review, read and debug assembly, with every line checked by the real assembler, disassembler and emulator instead of memory. Use for any .s/.S file; RISC-V, RV64, RVV, Zba/Zbb/Zbs; reading objdump, gdb or compiler -S / Compiler Explorer output; instruction-level gdb; calling conventions and ABI questions; Linux syscalls from asm; memory ordering and fences (C/C++ atomics); linker or relocation errors ("relocation truncated to fit", %pcrel_lo, gp relaxation); bare-metal, CSR, trap, boot or SBI code; vectorising or tuning a hot loop; and crashes at an instruction (SIGILL / SIGSEGV / SIGBUS at a pc). Use it even when the user never says "assembly" but asks about instructions, registers, encodings or what a compiler emitted. RISC-V RV64 (Linux, LP64D) has bundled, source-checked references; for other ISAs apply the same verify-with-the-toolchain workflow with facts from that ISA's vendor manual and ABI. Not for WebAssembly, JVM/.NET bytecode, or high-level crashes with no disassembly question.
+name: assembly-riscv
+description: Write, review, read and debug RISC-V assembly (RV64, Linux), with every line checked by the real assembler, disassembler and emulator instead of memory. Use for any RISC-V .s/.S file; RV64, RVV, Zba/Zbb/Zbs; reading objdump, gdb or compiler -S / Compiler Explorer output for riscv64; instruction-level gdb under QEMU; the RISC-V calling convention (psABI); Linux syscalls from asm; inline asm and RVV intrinsics in C; memory ordering and fences (C/C++ atomics); linker or relocation errors ("relocation truncated to fit", %pcrel_lo, gp relaxation); bare-metal, CSR, trap, boot or SBI code; vectorising or tuning a hot loop; and crashes at an instruction (SIGILL / SIGSEGV / SIGBUS at a pc) in RISC-V code. Use it even when the user never says "assembly" but asks about RISC-V instructions, registers, encodings or what a compiler emitted for riscv64. Not for x86, ARM or other CPUs (it has no facts for them), WebAssembly, JVM/.NET bytecode, or high-level crashes with no disassembly question.
 license: MIT
-compatibility: Needs a shell on Linux with binutils-riscv64-linux-gnu, qemu-user (or qemu-user-static) and gdb-multiarch; SKILL.md gives a route without sudo.
+compatibility: Needs a shell with binutils-riscv64-linux-gnu, qemu-user and gdb-multiarch: Linux with apt (a no-sudo route exists), or any OS with Docker or Podman through the bundled Dockerfile (macOS, Windows). SKILL.md section 2 has each route.
 ---
 
-# Assembly
+# RISC-V assembly
 
 Governing rule: the Oracle is consulted, never assumed. Do not state instruction semantics, encodings, immediate ranges, ABI rules, syscall numbers or assembler behaviour from memory. Look them up in `references/` (each claim there carries a source marker) or the primary spec, then let the assembler, disassembler and emulator judge every line of code before it is shown to the user. Assembly fails silently more often than loudly: a wrong guess usually assembles, links and runs, and returns a wrong number.
 
@@ -31,7 +31,7 @@ Detect first, in one line:
 $ for t in riscv64-linux-gnu-as riscv64-linux-gnu-ld riscv64-linux-gnu-objdump gdb-multiarch; do command -v $t || echo "missing $t"; done; command -v qemu-riscv64-static || command -v qemu-riscv64 || echo "missing qemu-riscv64(-static)"
 ```
 
-Packages (`references/linux-userspace.md` section 7; these are Ubuntu noble 24.04 / Linux Mint 22 names, and several embed a GCC or binutils version, so on any other Debian, Ubuntu or Mint release list the real names with `apt-cache search riscv64-linux-gnu` first): `binutils-riscv64-linux-gnu` (as, ld, objdump, readelf), `qemu-user-static` (`qemu-riscv64-static`, self-contained) or `qemu-user` (`qemu-riscv64`), `gdb-multiarch`; for linking against glibc also `libc6-dev-riscv64-cross libc6-riscv64-cross`, and `libgcc-13-dev-riscv64-cross` for static libc links. Installing needs root, so give the user the command rather than running `sudo` yourself:
+Packages (`references/linux-userspace.md` section 7; these are Ubuntu noble 24.04 / Linux Mint 22 names, and several embed a GCC or binutils version, so on any other Debian, Ubuntu or Mint release list the real names with `apt-cache search riscv64-linux-gnu` first): `binutils-riscv64-linux-gnu` (as, ld, objdump, readelf), `qemu-user-static` (`qemu-riscv64-static`, self-contained) or `qemu-user` (`qemu-riscv64`), `gdb-multiarch`; for the C side (`references/c-and-inline-asm.md`) `gcc-riscv64-linux-gnu`; for linking against glibc also `libc6-dev-riscv64-cross libc6-riscv64-cross`, and `libgcc-13-dev-riscv64-cross` for static libc links. Installing needs root, so give the user the command rather than running `sudo` yourself:
 
 ```console
 $ sudo apt install binutils-riscv64-linux-gnu qemu-user-static gdb-multiarch
@@ -39,14 +39,16 @@ $ sudo apt install binutils-riscv64-linux-gnu qemu-user-static gdb-multiarch
 
 No-sudo fallback, proven on Ubuntu noble: `apt-get download` the packages above (unprivileged), unpack each with `dpkg -x DEB ~/rv/root`, then put `~/rv/root/usr/bin` on `PATH` and `~/rv/root/usr/lib/x86_64-linux-gnu` on `LD_LIBRARY_PATH` (the cross `as`/`ld` load `libbfd-2.42-riscv64.so` from inside the binutils deb). The exact commands and the limits of this route (`gdb-multiarch` needs host libraries, no gcc) are in `references/linux-userspace.md` section 7. With no riscv gcc there, the bundled examples are pure assembly with `_start` and raw syscalls.
 
+Not on Linux with apt (macOS, Windows, other distributions): QEMU user mode exists only for Linux and BSD hosts, so the toolchain runs in a container. `scripts/rv-docker.sh CMD...` builds the bundled `Dockerfile` on first use (Ubuntu 24.04 with the packages above plus riscv gcc; needs Docker or Podman running) and runs `CMD` with the current directory mounted at `/work` and the skill's scripts on `PATH`: `scripts/rv-docker.sh rv-run.sh -d prog.s`, `scripts/rv-docker.sh sh -c '...'` for several commands (qemu `-g` and `gdb-multiarch -batch` go in one such shell). Files must be under the current directory. Tested on an x86-64 Linux host only; on macOS it is `unverified`, so report the first failure exactly. If no container runtime is installed, ask the user to install one (Docker Desktop, OrbStack or colima on macOS) instead of doing it yourself.
+
 No toolchain at all and none can be installed: say so in the answer, still look every fact up in the references, mark the code `unverified (not assembled or run)`, and give the user the exact command to check it.
 
-Two helper scripts live in `scripts/` next to this file:
+Helper scripts live in `scripts/` next to this file (`rv-docker.sh` is described above):
 
 - `scripts/rv-run.sh [-m MARCH] [-c CPU] [-d] [-R] [-k] [-g PORT] prog.s|prog.S [args]`: assemble (with `-g`), link, run under qemu-user, print `exit=N` (`128+signal` when the guest is killed) and exit with it. A `.S` file first goes through the host C preprocessor (`cpp`, else `gcc -E`, as `-x assembler-with-cpp -undef`, so host macros such as `linux` stay undefined; `references/assembler-gas-llvm.md` section 12). `-d` prints the linked `objdump -dr -M no-aliases`; `-R` links with `--no-relax`; `-g PORT` waits for gdb and prints the `gdb-multiarch` command to attach; `-k` keeps the build directory (`-g` implies it) and prints the `rm -rf` line that removes it. Exit codes: 125 cpp or `as` failed, 126 `ld` failed, 127 a tool is missing (the message names the packages above; a `.S` with no `cpp`/`gcc` also gives 127), otherwise the program's status.
-- `scripts/check_examples.py FILE.md...`: assembles, links and runs every fenced `asm` block in Markdown files. The first line of each block must be a directive: `# check: assemble [march=...]`, `# check: run exit=N [stdout="..."] [march=...] [cpu=...]` (a guest killed by a signal is `exit=128+signal`, so a SIGSEGV example is `exit=139`), or `# check: none <reason>` (only when it truly cannot run here, e.g. M-mode code with no `qemu-system`). Default `-march` is `rv64gcv_zba_zbb_zbs`, default CPU `max`. Use it on any asm you write into a document, including edits to this skill.
+- `scripts/check_examples.py FILE.md...`: assembles, links and runs every fenced `asm` block in Markdown files, and compiles and runs every `c` block when `riscv64-linux-gnu-gcc` is installed (`// check: compile` or `// check: run ...`, with `cflags="..."`; skipped without it). The first line of each block must be a directive: `# check: assemble [march=...]`, `# check: run exit=N [stdout="..."] [march=...] [cpu=...]` (a guest killed by a signal is `exit=128+signal`, so a SIGSEGV example is `exit=139`), or `# check: none <reason>` (only when it truly cannot run here, e.g. M-mode code with no `qemu-system`). Default `-march` is `rv64gcv_zba_zbb_zbs`, default CPU `max`. Use it on any asm you write into a document, including edits to this skill.
 
-The `[E]` facts in the references were measured with GNU binutils 2.42, QEMU 8.2.2 and GDB 15.1. Check `--version` on the user's tools; when it differs, re-run the relevant check before relying on a toolchain-specific `[E]` claim.
+The `[E]` facts in the references were measured with GNU binutils 2.42, QEMU 8.2.2 and GDB 15.1 (Ubuntu 24.04). All examples also pass on Ubuntu 26.04 (binutils 2.46, QEMU 10.2.1, gcc 15.2), where the QEMU package is `qemu-user` and the binary `qemu-riscv64`. Check `--version` on the user's tools; when it differs, re-run the relevant check before relying on a toolchain-specific `[E]` claim.
 
 ## 3. Program template
 
@@ -119,7 +121,7 @@ msg:    .ascii  "ok\n"
 
 ## 4. RV64 facts that bite
 
-Each line is a summary; the cited section has the source and the proof. Re-read it before relying on the detail. File keys: isa-rv64, abi = abi-calling-convention, assembler = assembler-gas-llvm, linux-userspace, debugging = debugging-and-reading, vector = vector-and-performance, priv = privileged-and-bare-metal, tools = tools-and-resources (all in `references/`).
+Each line is a summary; the cited section has the source and the proof. Re-read it before relying on the detail. File keys: isa-rv64, abi = abi-calling-convention, assembler = assembler-gas-llvm, linux-userspace, debugging = debugging-and-reading, vector = vector-and-performance, priv = privileged-and-bare-metal, tools = tools-and-resources, c = c-and-inline-asm (all in `references/`).
 
 | Fact | Where |
 |---|---|
@@ -145,6 +147,7 @@ Each line is a summary; the cited section has the source and the proof. Re-read 
 | `-march` is lowercase, multi-letter extensions `_`-separated; as 2.42 rejects bare `b` (spell `_zba_zbb_zbs`) and profile names | assembler 8 |
 | Without Zalasr, acquire/release are fences: load-acquire `l*; fence r,rw`, store-release `fence rw,w; s*`; the psABI adds a trailing `fence rw,rw` to a `seq_cst` store | isa-rv64 6.1 |
 | `fence.i` is not usable in Linux userspace by default (task migration); use `riscv_flush_icache` (syscall 259) or the vDSO | isa-rv64 9.2; linux-userspace 5.4 |
+| From C: gcc defaults to rv64gc (`as` alone to rv64g); GCC does not parse an inline-asm template (errors come from `as`, `-S` hides them); a `register long a7 __asm__("a7")` variable can be clobbered by any call before the asm; an output written early needs `"=&r"` | c 1, 3, 7 |
 | Trap `mepc` points at the `ecall`/`ebreak` itself (add the instruction length; `ebreak` may be the 2-byte `c.ebreak`); interrupts resume at `mepc` unchanged | priv 3, 13 |
 
 ## 5. Playbooks
@@ -204,18 +207,14 @@ Decode with `references/assembler-gas-llvm.md` section 10, reproduce with the sm
 | gdb with qemu (also dynamically linked programs: `-L` + `set sysroot`), registers, watchpoints, unwinding, QEMU tracing, objdump/readelf, compiler idioms, crash triage | `references/debugging-and-reading.md` |
 | RVV 1.0, policies, strip-mining, reductions, FP and multiply-add, slides/gather/compress, calls and vector state, profiles, counters, perf, what QEMU cannot tell you | `references/vector-and-performance.md` |
 | M/S/U modes, CSRs, trap flow, `mcause`, `mtvec`, S-mode entry (`sscratch`), delegation, PLIC, PMP, Sv39/Sv48, SBI, booting QEMU `virt`, raw images (`objcopy -O binary`) | `references/privileged-and-bare-metal.md` |
+| Cross gcc and its defaults, mixing `.c`/`.s`/`.S`, inline asm (constraints, clobbers, register variables), `naked`, RVV intrinsics from C, clang notes | `references/c-and-inline-asm.md` |
 | Which tool answers what, Compiler Explorer (REST API, binary mode), Spike/Sail/RARS caveats, encoders, where the ratified specs live, extension naming, pitfalls checklist | `references/tools-and-resources.md` |
 
 Each file's `[Sn]` markers resolve to a verbatim quote and URL in `sources/<topic>.sources.md`; `[E]` means reproduced with the local toolchain; `unverified` means neither. Do not upgrade an `unverified` item to a fact in an answer; verify it or carry the label.
 
 ## 7. Other ISAs
 
-There are no bundled references for x86-64, AArch64, ARM32, MIPS and others. The loop in section 1 still applies, with these substitutions:
-
-- Facts come from the vendor's architecture manual and the platform's ABI document for that ISA. Find the current versions, open them, and cite document, version and section for each claim. Do not transfer a RISC-V rule (sign-extension of 32-bit values, no flags, `.align` meaning, syscall numbers, register roles) to another ISA: everything in section 4 is RISC-V-specific until that ISA's own documents say otherwise.
-- Tools: the host's native `as`/`objdump`/`gdb` for the host ISA; for a foreign ISA look for its cross binutils and qemu-user binary with `apt-cache search binutils-<arch>` and `apt-cache search qemu-user`, then use the same no-sudo `apt-get download` + `dpkg -x` route (this route is tested here for RISC-V only).
-- Write a self-checking program for that ISA's syscall ABI (taken from its kernel documentation or headers, not from memory), assemble, disassemble, run, and only then present.
-- If the toolchain cannot be obtained, say so and label the code `unverified`.
+This skill has facts for RISC-V only. If the question turns out to be about x86-64, AArch64 or another ISA, say so and do not transfer a RISC-V rule (sign-extension of 32-bit values, no flags, `.align` meaning, syscall numbers, register roles): none of section 4 holds elsewhere. The loop of section 1 still works with that ISA's vendor manual, its platform ABI document, and its own cross binutils and qemu-user binary; code that was not assembled and run is labelled `unverified`.
 
 ## 8. How to cite
 

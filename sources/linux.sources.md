@@ -2296,3 +2296,15 @@ Claim: the macro `ret_from_exception` uses to return to user (S5) reloads x10..x
 	REG_L x16, PT_A6(sp)
 	REG_L x17, PT_A7(sp)
 ```
+
+## S65 QEMU docs/user/main.rst at tag v8.2.2 (supported host operating systems)
+
+URL: https://raw.githubusercontent.com/qemu/qemu/v8.2.2/docs/user/main.rst
+
+Claim: QEMU user-mode emulation is offered for Linux and BSD hosts only; macOS and Windows are not in the list
+
+```text
+The following OS are supported in user space emulation:
+-  Linux (referred as qemu-linux-user)
+-  BSD (referred as qemu-bsd-user)
+```

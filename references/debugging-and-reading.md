@@ -504,6 +504,7 @@ Branch / jump out of range is an assembler or linker message, not a crash [E]: a
 Usage (compiler ids, REST API, filters, binary mode, privacy: send reduced examples only): `tools-and-resources.md`, "Compiler Explorer". What the [CE] captures here used: compiler `rv64-cgcc1420` (RISC-V (64-bits) gcc 14.2.0) with `-O2 -march=rv64gc -mabi=lp64d` (`-mcmodel=medany -fno-inline` and "compile to binary" for the linked captures, with the two `extern` declarations replaced by definitions `int bar(int x) { return x * 3; } long counter;` so that it links; the `bar` body moves the printed addresses, not the shapes); the `-O0` capture shows a frame-pointer prologue and a redundant `sext.w` after `addiw` [CE]. Binary mode fails to link when the source references undefined symbols (`undefined reference to bar`, empty asm) [CE]. Source of every capture in section 8:
 
 ```c
+// check: compile cflags="-march=rv64gc -mabi=lp64d"
 extern int bar(int); extern long counter; int lastval;
 long widen(int x) { return x + 1; }
 unsigned long zx(unsigned x) { return x; }
