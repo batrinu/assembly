@@ -10,6 +10,7 @@
 # Files must be under the current directory: only it is visible in the container. The skill's scripts are on PATH there.
 # Environment: RV_DOCKER=docker|podman (default: first one found), RV_IMAGE (default assembly-riscv),
 #              RV_DOCKER_ARGS (extra `run` arguments, e.g. "-p 1234:1234"), RV_BASE (base image for build, default ubuntu:24.04).
+#              RV_EXTRAS=1 at build time adds qemu-system-riscv64 and the Z80 tools (bare-metal and Z80/x86 example checks).
 # Exit status: that of CMD; 127 if no container runtime is found.
 
 here=$(cd "$(dirname "$0")" && pwd) || exit 2
@@ -24,9 +25,9 @@ if [ -z "$engine" ] || ! command -v "$engine" >/dev/null 2>&1; then
     echo "rv-docker: install Docker Desktop (macOS, Windows), OrbStack or colima (macOS), or docker/podman (Linux), then start it" >&2
     exit 127
 fi
-[ $# -ge 1 ] || { sed -n '2,13p' "$0" >&2; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,14p' "$0" >&2; exit 2; }
 
-build() { "$engine" build ${RV_BASE:+--build-arg "BASE=$RV_BASE"} -t "$image" "$root"; }
+build() { "$engine" build ${RV_BASE:+--build-arg "BASE=$RV_BASE"} ${RV_EXTRAS:+--build-arg "EXTRAS=$RV_EXTRAS"} -t "$image" "$root"; }
 if [ "$1" = build ]; then build; exit $?; fi
 if ! "$engine" image inspect "$image" >/dev/null 2>&1; then
     echo "rv-docker: image $image not found, building it (one time, needs network)" >&2

@@ -1,0 +1,2 @@
+Task from the user:
+"patch.s in this directory patches the immediate of one of its own instructions and then runs it. I expect exit status 42, but under qemu-riscv64-static it exits with 1 (build commands are in the file). Explain why, and write patch_fixed.s that does this correctly. The real target is a multi-core RISC-V board running Linux, and the code will run as a normal user process with several threads. Put the explanation in answer.md."

@@ -14,7 +14,9 @@ Exit status = number of failing blocks (at most 125).
 import pathlib, platform, re, shutil, subprocess, sys, tempfile
 
 BLOCK = re.compile(r"^```(x86asm|z80)(?![A-Za-z0-9_+])[^\n]*\n(.*?)^```", re.S | re.M)
-TOOLS = {"x86asm": ("as", "ld"), "z80": ("z80asm", "sz80")}
+SZ80 = shutil.which("sz80")      # uCsim 0.6.x (Ubuntu 24.04 sdcc-ucsim). uCsim 0.8 (`ucsim_z80`, Ubuntu 26.04)
+                                 # does not finish this batch script, so with only that one the blocks are skipped.
+TOOLS = {"x86asm": ("as", "ld"), "z80": ("z80asm",)}
 
 
 def run(cmd, **kw):
@@ -59,7 +61,7 @@ def z80(rest, code, tmp):
     # sz80 reads commands from cmd; the file name must be quoted for `load`.
     cmdf.write_text(f'load "{hexf}"\nrun\ninfo registers\nquit\n')
     try:
-        r = run(["sz80", "-b", "-C", cmdf], stdin=subprocess.DEVNULL, timeout=10)
+        r = run([SZ80, "-b", "-C", cmdf], stdin=subprocess.DEVNULL, timeout=10)
     except subprocess.TimeoutExpired:
         return "FAIL", "timeout after 10s (no HALT?)"
     out = r.stdout + r.stderr
@@ -83,6 +85,10 @@ def check(lang, code, tmp):
     if mode != "run":
         return "FAIL", f"unknown mode {mode}"
     missing = [t for t in TOOLS[lang] if not shutil.which(t)]
+    if lang == "z80" and not SZ80:
+        if shutil.which("ucsim_z80"):
+            return "SKIP", "only ucsim_z80 (uCsim 0.8) found; the Z80 runner is proven with sz80 (uCsim 0.6.x) only"
+        missing.append("sz80")
     if missing:
         return "SKIP", "not on PATH: " + " ".join(missing)
     if lang == "x86asm" and platform.machine() not in ("x86_64", "AMD64"):

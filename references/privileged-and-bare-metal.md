@@ -93,7 +93,7 @@ MSB (bit 63) = Interrupt. Code is WLRL [S7].
 
 Other codes reserved or custom (24-31, 48-63 custom); interrupt codes 0,2,4,6,8,10,12,14,15 reserved [S7]. `scause` uses the same encodings except that codes 11 (ecall from M) and 16 (double trap) are reserved there, and only the S-level interrupts (1, 5, 9) and 13 exist [S15]. `medeleg` bit n delegates exception code n; `mideleg` bit n delegates interrupt n; medeleg[11] (ecall from M) and [16] are read-only 0 [S9]. Interrupts vs exceptions: one branch on the sign of mcause (`bltz`); `slli` by 1 drops the interrupt bit [S7].
 
-mtval: faulting virtual address for breakpoint/misaligned/access/page faults on fetch/load/store; optionally the faulting instruction bits (zero-extended) for illegal-instruction; else 0. The platform decides which exceptions set it nonzero [S5]. QEMU 8.2.2 [E]: the instruction bits for an illegal instruction (0xffffffff for `.word 0xffffffff`, section 6 driver), the faulting VA for a load page fault (section 10 driver), 0 for `ebreak` and `ecall` (seen as stval in the section 6.1 driver).
+mtval: faulting virtual address for breakpoint/misaligned/access/page faults on fetch/load/store; optionally the faulting instruction bits (zero-extended) for illegal-instruction; else 0. The platform decides which exceptions set it nonzero [S5]. QEMU 8.2.2 [E]: the instruction bits for an illegal instruction (0xffffffff for `.word 0xffffffff`, section 6 driver), the faulting VA for a load page fault (section 10 driver), 0 for `ebreak` and `ecall` (stval, measured with the section 6.1 test on 8.2.2). QEMU 10.2.1 leaves a non-zero stval in the same test [E], which the specification allows for a breakpoint, so the driver no longer checks it: do not rely on either value.
 
 ## 5. mtvec / stvec: direct vs vectored
 
@@ -387,7 +387,7 @@ verify: la      t2, rec                   # t0 = expected interrupted sp, t1 = e
         ld      a0, 16(t2)
         bnez    a0, fail                  # sscratch = 0 inside the handler
         ld      a0, 24(t2)
-        bnez    a0, fail                  # stval = 0 for ebreak and ecall (QEMU)
+        # stval is not checked: 0 on QEMU 8.2.2, non-zero on QEMU 10.2.1 for this test (both measured)
         jr      s0
 # ---- the example
         .equ    FRAME, 288

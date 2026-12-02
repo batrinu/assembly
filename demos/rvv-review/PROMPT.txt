@@ -1,0 +1,2 @@
+Task from the user:
+"triple.s in this directory uses the RISC-V vector extension. triple_test.c passes under qemu-riscv64-static (build: riscv64-linux-gnu-gcc -O2 -march=rv64gcv -static triple_test.c triple.s). It will run on real Linux boards from several vendors, with different vector lengths, and callers will pass any n. Review triple.s and list every bug or portability problem you can find, even ones this test does not catch. For each one say what breaks and when. Then write the corrected file as triple_fixed.s. Put the review in answer.md."

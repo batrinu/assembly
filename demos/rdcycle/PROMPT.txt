@@ -1,0 +1,2 @@
+Task from the user:
+"I want to measure how many CPU cycles a hot loop in my RV64 assembly takes. My plan: rdcycle before the loop, rdcycle after, subtract. I will first try it under qemu-riscv64 on my laptop and then on a RISC-V board running a stock Linux distribution, as a normal user program. Write me the measuring code as bench.s (own _start, no libc, a small example loop inside, exit status 0) and tell me in answer.md what to expect in both places and whether this plan works."

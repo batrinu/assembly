@@ -15,15 +15,16 @@ RUN apt-get update \
       gcc-riscv64-linux-gnu libc6-dev-riscv64-cross \
      || echo "assembly-riscv: riscv gcc not installed; C blocks will be skipped") \
  && rm -rf /var/lib/apt/lists/*
-# Optional Z80 tools for references/from-other-isas.md (scripts/check_foreign.py skips its blocks without them).
-RUN apt-get update \
- && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends z80asm sdcc-ucsim \
-     || echo "assembly-riscv: Z80 tools not installed; z80 blocks will be skipped") \
- && rm -rf /var/lib/apt/lists/*
-# Optional full-system emulator for the bare-metal blocks of references/privileged-and-bare-metal.md.
-RUN apt-get update \
- && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-system-misc \
-     || echo "assembly-riscv: qemu-system not installed; system blocks will be skipped") \
- && rm -rf /var/lib/apt/lists/*
+# Extras, off by default because they roughly double the image: the full-system emulator for the bare-metal blocks
+# of references/privileged-and-bare-metal.md, and Z80 + native binutils for references/from-other-isas.md.
+# Build with them: RV_EXTRAS=1 scripts/rv-docker.sh build. Without them those blocks are reported as SKIP.
+ARG EXTRAS=0
+RUN if [ "$EXTRAS" = 1 ]; then apt-get update \
+ && for p in "qemu-system-riscv qemu-system-misc" "z80asm" "sdcc-ucsim" "binutils"; do \
+      ok=0; for c in $p; do \
+        if [ $ok = 0 ] && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $c; then ok=1; fi; \
+      done; [ $ok = 1 ] || echo "assembly-riscv: none of [$p] could be installed; its blocks will be skipped"; \
+    done \
+ && rm -rf /var/lib/apt/lists/*; fi
 ENV PATH=/opt/rv:$PATH HOME=/tmp
 WORKDIR /work

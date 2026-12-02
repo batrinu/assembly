@@ -1,0 +1,2 @@
+Task from the user:
+"checksum.s in this directory is going into our library. It is called from C (see checksum_test.c) and the test passes under QEMU. Before we ship: review checksum.s and list every bug or ABI violation you can find, even ones the test does not catch. For each one say what breaks and when. Then write the corrected file as checksum_fixed.s. Put the review in answer.md."
