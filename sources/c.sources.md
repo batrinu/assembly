@@ -1,6 +1,6 @@
 # Sources for references/c-and-inline-asm.md
 
-Format: each entry has the exact file opened (URL), verbatim quotes (`Q<n>:` followed by the exact text of one source line, trailing spaces removed; the files are raw Texinfo, so `@code{...}` markup is part of the quote), and the claim it supports. Both files are the GCC manual sources on the `releases/gcc-13` branch of the GitHub mirror, matching the gcc 13.3.0 used for the `[E]` checks. Fetched 2026-12-02.
+Format: each entry has the exact file opened (URL), verbatim quotes (`Q<n>:` followed by the exact text of one source line, trailing spaces removed; the files are raw Texinfo or AsciiDoc, so `@code{...}` markup is part of the quote), and the claim it supports. S1-S11 are the GCC manual sources on the `releases/gcc-13` branch of the GitHub mirror, matching the gcc 13.3.0 used for the `[E]` checks; S12 is the RISC-V ISA manual (`main` branch). Fetched 2026-12-02.
 
 ## S1
 URL: https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-13/gcc/doc/extend.texi
@@ -85,3 +85,21 @@ URL: https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-13/gcc/doc/ex
 Q1: GCC supports vector intrinsics as specified in version 0.11 of the RISC-V
 Q2: All of these functions are declared in the include file @file{riscv_vector.h}.
 Claim: GCC 13 implements version 0.11 of the RVV intrinsics specification; the functions are declared in `riscv_vector.h`.
+
+## S11
+URL: https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-13/gcc/doc/extend.texi
+Q1: GCC's optimizers sometimes discard @code{asm} statements if they determine
+Q2: there is no need for the output variables. Also, the optimizers may move
+Q3: code out of loops if they believe that the code will always return the same
+Q4: result (i.e.@: none of its input values change between calls). Using the
+Q5: @code{volatile} qualifier disables these optimizations. @code{asm} statements
+Q6: that have no output operands and @code{asm goto} statements,
+Q7: are implicitly volatile.
+Claim: An asm with unused outputs may be deleted, or moved out of a loop; `volatile` prevents this; an asm with no outputs is implicitly volatile. Fetched 2026-12-02 (lines 10080-10086).
+
+## S12
+URL: https://raw.githubusercontent.com/riscv/riscv-isa-manual/main/src/unpriv/zaamo.adoc
+Q1: value from the address in _rs1_, place the value into register _rd_,
+Q2: apply a binary operator to the loaded value and the original value in
+Q3: _rs2_, then store the result back to the original address in _rs1_.# [#norm:amo_operand_size]#AMOs
+Claim: An AMO operates on the original value of `rs2`, so `rd` may share a register with `rs2` (no `&` needed for a single AMO). Fetched 2026-12-02 (lines 9-11).

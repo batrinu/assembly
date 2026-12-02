@@ -46,9 +46,9 @@ No toolchain at all and none can be installed: say so in the answer, still look 
 Helper scripts live in `scripts/` next to this file (`rv-docker.sh` is described above):
 
 - `scripts/rv-run.sh [-m MARCH] [-c CPU] [-d] [-R] [-k] [-g PORT] prog.s|prog.S [args]`: assemble (with `-g`), link, run under qemu-user, print `exit=N` (`128+signal` when the guest is killed) and exit with it. A `.S` file first goes through the host C preprocessor (`cpp`, else `gcc -E`, as `-x assembler-with-cpp -undef`, so host macros such as `linux` stay undefined; `references/assembler-gas-llvm.md` section 12). `-d` prints the linked `objdump -dr -M no-aliases`; `-R` links with `--no-relax`; `-g PORT` waits for gdb and prints the `gdb-multiarch` command to attach; `-k` keeps the build directory (`-g` implies it) and prints the `rm -rf` line that removes it. Exit codes: 125 cpp or `as` failed, 126 `ld` failed, 127 a tool is missing (the message names the packages above; a `.S` with no `cpp`/`gcc` also gives 127), otherwise the program's status.
-- `scripts/check_examples.py FILE.md...`: assembles, links and runs every fenced `asm` block in Markdown files, and compiles and runs every `c` block when `riscv64-linux-gnu-gcc` is installed (`// check: compile` or `// check: run ...`, with `cflags="..."`; skipped without it). The first line of each block must be a directive: `# check: assemble [march=...]`, `# check: run exit=N [stdout="..."] [march=...] [cpu=...]` (a guest killed by a signal is `exit=128+signal`, so a SIGSEGV example is `exit=139`), or `# check: none <reason>` (only when it truly cannot run here, e.g. M-mode code with no `qemu-system`). Default `-march` is `rv64gcv_zba_zbb_zbs`, default CPU `max`. Use it on any asm you write into a document, including edits to this skill.
+- `scripts/check_examples.py FILE.md...`: assembles, links and runs every fenced `asm` block in Markdown files, and compiles and runs every `c` block when `riscv64-linux-gnu-gcc` is installed (`// check: compile` or `// check: run ...`, with `cflags="..."`; skipped without it). The first line of each block must be a directive: `# check: assemble [march=...]`, `# check: run exit=N [stdout="..."] [march=...] [cpu=...]`, `# check: system exit=N` (bare metal, section 5.5), (a guest killed by a signal is `exit=128+signal`, so a SIGSEGV example is `exit=139`), or `# check: none <reason>` (only when it truly cannot run here, e.g. M-mode code with no `qemu-system`). Default `-march` is `rv64gcv_zba_zbb_zbs`, default CPU `max`. Use it on any asm you write into a document, including edits to this skill.
 
-The `[E]` facts in the references were measured with GNU binutils 2.42, QEMU 8.2.2 and GDB 15.1 (Ubuntu 24.04). All examples also pass on Ubuntu 26.04 (binutils 2.46, QEMU 10.2.1, gcc 15.2), where the QEMU package is `qemu-user` and the binary `qemu-riscv64`. Check `--version` on the user's tools; when it differs, re-run the relevant check before relying on a toolchain-specific `[E]` claim.
+The `[E]` facts in the references were measured with GNU binutils 2.42, QEMU 8.2.2 and GDB 15.1 (Ubuntu 24.04). The user-mode examples were also re-run on Ubuntu 26.04 (binutils 2.46, QEMU 10.2.1, gcc 15.2; `README.md` has the table), where the QEMU package is `qemu-user` and the binary `qemu-riscv64`. Check `--version` on the user's tools; when it differs, re-run the relevant check before relying on a toolchain-specific `[E]` claim.
 
 ## 3. Program template
 
@@ -121,13 +121,13 @@ msg:    .ascii  "ok\n"
 
 ## 4. RV64 facts that bite
 
-Each line is a summary; the cited section has the source and the proof. Re-read it before relying on the detail. File keys: isa-rv64, abi = abi-calling-convention, assembler = assembler-gas-llvm, linux-userspace, debugging = debugging-and-reading, vector = vector-and-performance, priv = privileged-and-bare-metal, tools = tools-and-resources, c = c-and-inline-asm (all in `references/`).
+Each line is a summary; the cited section has the source and the proof. Re-read it before relying on the detail. File keys: isa-rv64, abi = abi-calling-convention, assembler = assembler-gas-llvm, linux-userspace, debugging = debugging-and-reading, vector = vector-and-performance, priv = privileged-and-bare-metal, tools = tools-and-resources, c = c-and-inline-asm (all in `references/`). A user who comes from Z80, x86 or another flags-based ISA: read `references/from-other-isas.md` first.
 
 | Fact | Where |
 |---|---|
 | No flags register: carry is `sltu` on the result, signed overflow needs a compare sequence; division by zero and `INT_MIN/-1` do not trap and return defined values | isa-rv64 4, 5 |
 | 32-bit values live sign-extended in 64-bit registers, `unsigned int` arguments included; `*w` ops, `lw`, `lui` sign-extend; u32 to u64 needs `zext.w` (Zba) or `slli`+`srli` 32 | isa-rv64 3.2; abi 2 |
-| I/S immediates are 12-bit signed (`addi ..., 2048` and `andi ..., 0xfff` are rejected); `lui` takes 0..0xfffff and sign-extends, so `0x7fffffff` is `lui 0x80000` + `addiw -1` | isa-rv64 2, 13 |
+| I/S immediates are 12-bit signed (`addi ..., 2048` and `andi ..., 0xfff` are rejected); `lui` takes 0..0xfffff and sign-extends, so `0x7fffffff` is `lui 0x80000` + `addiw -1` | isa-rv64 2, 3.2, 3.5; assembler 3 |
 | `li` expands to up to 8 instructions for a 64-bit constant; GNU and LLVM pick different sequences, so compare values, not listings | assembler 3; isa-rv64 3.5 |
 | `%pcrel_lo` names the label on the `auipc`, not the symbol; wrong form links to `dangerous relocation: %pcrel_lo missing matching %pcrel_hi` | assembler 7; abi 14 |
 | Pseudos use hidden registers: `call` writes `ra`, `tail` clobbers `t1`, `sw rs, sym, rt` clobbers `rt` | assembler 2, 4; abi 14 |
@@ -138,14 +138,14 @@ Each line is a summary; the cited section has the source and the proof. Re-read 
 | Linux syscalls: `ecall`, number in `a7`, args `a0`-`a5`, result in `a0` only (the kernel restores `a1`-`a7`, but syscall(2) also lists `a1` as a return register: keep no live data in `a1`), error = `a0` in [-4095, -1] (`li t0, -4095; bgeu a0, t0, err`); numbers are the generic table (`write` 64, `openat` 56, `exit_group` 94; no `open`, `fork`, `stat`, `dup2`); an x86-64 number silently runs a different call | linux-userspace 1, 2, 9 |
 | At `_start` only `sp` is meaningful: argc at `0(sp)`, argv at `8(sp)`; `a0` is not argc; `_start` cannot `ret` | linux-userspace 3; tools 10 |
 | Vector state (`v0`-`v31`, `vl`, `vtype`, `vxrm`, `vxsat`) is caller-saved across calls and discarded by Linux (master; first kernel version unverified) at every `ecall` (`vtype` comes back `vill`); qemu-user does not model the discard | vector 8, 9; linux-userspace 1 |
-| `vsetvli x0, x0, ...` keeps `vl`, which is 0 in a fresh process; write `ta`/`ma` or `tu`/`mu` explicitly (as 2.42 silently defaults to `tu, mu`); agnostic means "old value or all ones", never zero; only VLEN >= 128 is guaranteed | vector 3, 4, 10 |
+| `vsetvli x0, x0, ...` keeps `vl`, which is 0 in a fresh qemu-user process (real kernel unverified); write `ta`/`ma` or `tu`/`mu` explicitly (as 2.42 silently defaults to `tu, mu`); agnostic means "old value or all ones", never a guaranteed zero; only VLEN >= 128 is guaranteed | vector 3, 4, 10 |
 | `fcvt.w.s` without a rounding operand uses `frm` (dynamic), not truncation: write `rtz` for C casts; a narrow FP value not NaN-boxed reads as NaN | isa-rv64 7 |
 | `rdcycle`/`rdinstret` trap in Linux userspace by default (`rdtime` works); under qemu-user `cycle`/`instret` are host ticks | isa-rv64 9.1; vector 14, 15 |
 | `.align n` is 2^n bytes on RISC-V; prefer `.p2align`/`.balign` | assembler 6 |
 | With C enabled `as` compresses silently; vector tables and patch sites need `.option norvc` | isa-rv64 8; priv 5 |
 | `as` never runs the C preprocessor: in a `.s`, `#define`/`#if` lines are comments and an `#if 0` body is assembled; preprocess a `.S` (`cpp -P -x assembler-with-cpp x.S > x.s`, or `rv-run.sh x.S`) | assembler 12 |
-| `-march` is lowercase, multi-letter extensions `_`-separated; as 2.42 rejects bare `b` (spell `_zba_zbb_zbs`) and profile names | assembler 8 |
-| Without Zalasr, acquire/release are fences: load-acquire `l*; fence r,rw`, store-release `fence rw,w; s*`; the psABI adds a trailing `fence rw,rw` to a `seq_cst` store | isa-rv64 6.1 |
+| `-march` is lowercase, multi-letter extensions `_`-separated by convention (as 2.42 also takes `rv64gczba`); as 2.42 rejects bare `b` (spell `_zba_zbb_zbs`) and profile names | assembler 8 |
+| Without Zalasr, acquire/release are fences: load-acquire `l*; fence r,rw`, store-release `fence rw,w; s*`; the psABI adds a trailing `fence rw,rw` to a `seq_cst` store (gcc 13 emits it, clang 18 does not) | isa-rv64 6.1 |
 | `fence.i` is not usable in Linux userspace by default (task migration); use `riscv_flush_icache` (syscall 259) or the vDSO | isa-rv64 9.2; linux-userspace 5.4 |
 | From C: gcc defaults to rv64gc (`as` alone to rv64g); GCC does not parse an inline-asm template (errors come from `as`, `-S` hides them); a `register long a7 __asm__("a7")` variable can be clobbered by any call before the asm; an output written early needs `"=&r"` | c 1, 3, 7 |
 | Trap `mepc` points at the `ecall`/`ebreak` itself (add the instruction length; `ebreak` may be the 2-byte `c.ebreak`); interrupts resume at `mepc` unchanged | priv 3, 13 |
@@ -187,9 +187,9 @@ Each line is a summary; the cited section has the source and the proof. Re-read 
 
 ### 5.5 Bare metal, CSRs, traps, boot
 
-1. Read `references/privileged-and-bare-metal.md`. No M/S-mode code can run here without `qemu-system-riscv64`; qemu-user traps on privileged CSRs.
+1. Read `references/privileged-and-bare-metal.md`. M/S-mode code needs `qemu-system-riscv64` (package `qemu-system-misc`); qemu-user traps on privileged CSRs.
 2. Assemble every block, link boot code with the linker script shape in section 12 and check `readelf -lW` (first LOAD at 0x80000000 for `-bios none`). Test pure arithmetic (PTE, `satp`, cause decoding) in user mode.
-3. Mark trap/boot code `# check: assemble` and tell the user it is reviewed but not executed; give the `qemu-system-riscv64 -machine virt -nographic -bios none -kernel prog.elf` command (plus `-gdb tcp::1234 -S`) to run it.
+3. With `qemu-system-riscv64` installed, make the code self-checking and run it: a block marked `# check: system exit=N` is linked at 0x80000000 and run on `virt` with `-bios none`, and ends by writing `(N << 16) | 0x3333` (or 0x5555 for 0) to 0x100000. Without it, mark trap/boot code `# check: assemble` and tell the user it is reviewed but not executed; give the `qemu-system-riscv64 -machine virt -nographic -bios none -kernel prog.elf` command (plus `-gdb tcp::1234 -S`) to run it.
 4. Topic map in that file: S-mode trap entry that tells U from S with `sscratch` (6.1); external interrupts through the PLIC on `virt` (8.1: priority, enable, threshold, claim/complete); raw images with `objcopy -O binary` and how QEMU loads ELF vs raw (12.1).
 
 ### 5.6 Linker and relocation errors
@@ -208,6 +208,7 @@ Decode with `references/assembler-gas-llvm.md` section 10, reproduce with the sm
 | RVV 1.0, policies, strip-mining, reductions, FP and multiply-add, slides/gather/compress, calls and vector state, profiles, counters, perf, what QEMU cannot tell you | `references/vector-and-performance.md` |
 | M/S/U modes, CSRs, trap flow, `mcause`, `mtvec`, S-mode entry (`sscratch`), delegation, PLIC, PMP, Sv39/Sv48, SBI, booting QEMU `virt`, raw images (`objcopy -O binary`) | `references/privileged-and-bare-metal.md` |
 | Cross gcc and its defaults, mixing `.c`/`.s`/`.S`, inline asm (constraints, clobbers, register variables), `naked`, RVV intrinsics from C, clang notes | `references/c-and-inline-asm.md` |
+| Habits from Z80 and x86-64 mapped to RISC-V, both sides run: carry chains, compare-and-branch, DJNZ/`loop`, LDIR/`rep movsb`, CALL/PUSH, addressing modes, sub-registers, divide faults, rotates through carry, self-modifying code | `references/from-other-isas.md` |
 | Which tool answers what, Compiler Explorer (REST API, binary mode), Spike/Sail/RARS caveats, encoders, where the ratified specs live, extension naming, pitfalls checklist | `references/tools-and-resources.md` |
 
 Each file's `[Sn]` markers resolve to a verbatim quote and URL in `sources/<topic>.sources.md`; `[E]` means reproduced with the local toolchain; `unverified` means neither. Do not upgrade an `unverified` item to a fact in an answer; verify it or carry the label.

@@ -508,3 +508,15 @@ Markers in the reference: `[S#]` = entry below (quote copied from the opened pag
 - URL: https://www.qemu.org/docs/master/user/main.html
 - Quote: `-L pathSet the x86 elf interpreter prefix (default=/usr/local/qemu-i386)`
   - Supports: `-L path` sets the ELF interpreter prefix (the page shows the option under the qemu-i386 synopsis; the page text has tags stripped). The installed 8.2.2 `qemu-riscv64-static -h` prints `-L path  QEMU_LD_PREFIX  set the elf interpreter prefix to 'path'` [E], which is the riscv form and the env-var alias.
+
+## S41
+- URL: https://raw.githubusercontent.com/qemu/qemu/v8.2.2/docs/user/main.rst
+- Quote: `(NOTE: the actual 'strace' program will not work because the user`
+  - Supports: The real strace does not work on qemu-user (continues next line: "space emulator hasn't implemented ptrace)").
+- Quote: `space emulator hasn't implemented ptrace). At the moment this is`
+  - Supports: The reason is that the user-mode emulator does not implement ptrace.
+
+## S42
+- URL: https://raw.githubusercontent.com/qemu/qemu/v8.2.2/linux-user/riscv/target_elf.h
+- Quote: `    return "max";`
+  - Supports: In QEMU 8.2.2 linux-user, `cpu_get_model()` for RISC-V returns `max`, so with no `-cpu` the emulated CPU is `max`.

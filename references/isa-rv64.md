@@ -42,7 +42,7 @@ Layouts [S24]; branch +-4 KiB, jal +-1 MiB [S1]; asm limits [-2048, 2047] and `l
 - Shift amounts: 6 bits on RV64 (0..63) for `slli/srli/srai`; `slliw/srliw/sraiw` 5 bits, imm[5]!=0 reserved. [S2] Register shifts use rs2[5:0]; `sllw/srlw/sraw` rs2[4:0]. [S2]
 - `lui`+`addi`/load/store or `auipc`+`jalr` reach [-2^31-2^11, 2^31-2^11-1]. [S2] `c.lui` accepts [0x1,0x1f] and [0xfffe0,0xfffff]. [S20]
 - `as` accepts the unsigned alias of a negative 12-bit immediate (`0xfffffffffffff800` = -2048). [S20][E]
-- as 2.42 errors [E] (decoder: `assembler-gas-llvm.md` "10. Error messages decoder"): `addi a0,a0,2048`, `sw a0,2048(sp)`, `andi a0,a0,0xfff` (not -1) -> `illegal operands`; `slli a0,a0,64` (and `slliw ...,32`) -> `improper shift amount (64)`; `lui` out of range -> `lui expression not in range 0..1048575`.
+- as 2.42 errors [E] (decoder: `assembler-gas-llvm.md` "10. Error messages decoder"): `addi a0,a0,2048`, `sw a0,2048(sp)`, `andi a0,a0,0xfff` (not -1) -> `illegal operands`; `slli a0,a0,64`, `slliw a0,a0,32` -> `improper shift amount (N)`, N = the given amount (64, 32); `lui` out of range -> `lui expression not in range 0..1048575`.
 
 ## 3. RV64I
 ### 3.1 Instruction list
@@ -66,7 +66,7 @@ Rule: `*w` instructions ignore the upper 32 bits of their inputs and produce a 3
 | lw, lr.w, amo*.w | sign-extended; `lwu` zero-extends [S2][S7][S6] |
 | fmv.x.w, fcvt.w[u].s/d | sign-extended 32-bit result [S8][S9] |
 | add sub sll srl sra slli srli srai (64-bit forms) | full 64-bit result, no re-canonicalising; and/or/xor preserve sign-extension [S2] |
-- ABI: 32-bit scalars, even `unsigned`, are passed/returned sign-extended. [S2][S21] So u32<->i32 and i32->i64 are no-ops, and `sltu`/`bltu` order u32 correctly only if both operands are sign-extended. [S2] u32->u64/i64 (value-preserving) is not a no-op: it needs `zext.w`, since 0x80000000 lives as 0xffffffff80000000. [S2][E]
+- ABI: 32-bit scalars, even `unsigned`, are passed/returned sign-extended. [S2][S21] So u32<->i32 and i32->i64 are no-ops, and `sltu`/`bltu` order u32 correctly when both operands are sign-extended [S2], and also when both are zero-extended (0x7fffffff < 0x80000000 and 0xffffffff > 0x7fffffff come out right) [E]; a mixed pair (one sign-extended, one zero-extended) compares wrong [E] (`sltu` of 0xffffffff80000000 against 0xffffffff gives 0, the u32 answer is 1). u32->u64/i64 (value-preserving) is not a no-op: it needs `zext.w`, since 0x80000000 lives as 0xffffffff80000000. [S2][E]
 - `sext.w rd,rs` = `addiw rd,rs,0`; `zext.w` = `add.uw rd,rs,x0` (Zba) else `slli`+`srli` by 32. [S2][S20]
 ```asm
 # check: run exit=0
@@ -140,7 +140,7 @@ Addresses: prefer `la`/`lla`, `call`, `tail` [S20]; `%hi/%lo` (lui, absolute), `
 - Global-symbol forms `ld rd,sym`, `sd rs,sym,tmp` expand to `auipc`+access. [S20]
 
 ### 3.7 System calls and a skeleton
-`ecall`: the EEI defines the parameter registers. [S1] Linux RV64: number in `a7`, args `a0..a5`, result in `a0` only; the kernel restores a1-a7 (`linux-userspace.md` "1. Syscall ABI"); `syscall(2)` also lists `a1` as a second return register [S32], so do not keep live data in `a1` across a call you have not checked. `exit`=93, `write`=64. [S32]
+`ecall`: the EEI defines the parameter registers. [S1] Linux RV64: number in `a7`, args `a0..a5`, result in `a0` only; the kernel restores a1-a7 (unverified in this file; see `linux-userspace.md` "1. Syscall ABI"); `syscall(2)` also lists `a1` as a second return register [S32], so do not keep live data in `a1` across a call you have not checked. `exit`=93, `write`=64. [S32]
 Runnable hello world: `linux-userspace.md` "4.1 Hello world"; frames and saved registers: `abi-calling-convention.md` "5. Stack, frames, frame pointer, red zone".
 
 ## 4. No flags: overflow, carry, multiword
@@ -148,7 +148,7 @@ No flags register, no carry, no overflow bit: branches compare registers, `slt*`
 | need | sequence |
 |---|---|
 | u64 add overflow | `add t0,t1,t2` ; `bltu t0,t1,ovf` |
-| i64 add, imm sign known | `addi t0,t1,+imm` ; `blt t0,t1,ovf` |
+| i64 add, imm sign known | imm > 0: `addi t0,t1,+imm` ; `blt t0,t1,ovf`. imm < 0: `addi t0,t1,imm` ; `blt t1,t0,ovf` (t1=INT64_MIN, imm=-1: taken; `blt t0,t1` misses it) [E] |
 | i64 add, general | `add t0,t1,t2` ; `slti t3,t2,0` ; `slt t4,t0,t1` ; `bne t3,t4,ovf` |
 | i32 add on RV64 | for sign-extended operands, compare `add` and `addw` results; they differ iff 32-bit overflow |
 | signed index in bounds | one `bltu idx,bound,ok`: any negative index compares greater than any non-negative bound [S1] |
@@ -228,7 +228,7 @@ Syntax [E]: `lr.w|d[.aq][.rl] rd,(rs1)`; `sc.w|d[.aq][.rl] rd,rs2,(rs1)`; `amo<o
 - `lr` registers a reservation set covering the addressed bytes. `sc` succeeds only if the reservation is valid and covers the written bytes: success writes 0 to rd, failure a non-zero value (portable code: only assume non-zero; 1 = unspecified). [S7]
 - Any `sc` invalidates the hart's reservation; an `sc` pairs only with the most recent `lr` and must fail if another `sc` intervened: a second `sc` without a new `lr` fails. [S7][E] `lr.w`/`sc.w` sign-extend; `.d` forms are RV64-only. [S7]
 - Do not set `rl` on `lr` without `aq`, or `aq` on `sc` without `rl`: no stronger, maybe slower. [S7] Acquire: `lr.aq`; release: `sc.rl`. [S7]
-- Eventual success is guaranteed only for constrained LR/SC loops: at most 16 instructions, sequential in memory; between `lr` and `sc` only base-I instructions (or their compressed forms), no loads, stores, backward jumps, taken backward branches, `jalr`, `fence`, `system`; retry code may branch backward to repeat under the same restrictions; `sc` to the same address and size as the latest `lr`. Unconstrained sequences may never succeed on some implementations (portable code needs a fallback); `sc` may fail spuriously. [S7]
+- Eventual success is guaranteed only for constrained LR/SC loops: at most 16 instructions, sequential in memory; between `lr` and `sc` only base-I instructions (or their compressed forms), no loads, stores, backward jumps, taken backward branches, `jalr`, `fence`, `system`; retry code may branch backward to repeat under the same restrictions; `sc` to the same address and size as the latest `lr`; the address lies in a memory region with the LR/SC eventuality property. Unconstrained sequences may never succeed on some implementations (portable code needs a fallback); `sc` may fail spuriously. [S7]
 ```asm
 # check: run exit=0
 .option norelax
@@ -340,8 +340,8 @@ flag: .word 0
 - `fclass` one-hot mask: bit0 -inf, 1 neg normal, 2 neg subnormal, 3 -0, 4 +0, 5 pos subnormal, 6 pos normal, 7 +inf, 8 signaling NaN, 9 quiet NaN. [S8]
 ### 7.1 fcsr, rounding, flags
 `fcsr` bits 7:5 = `frm`, 4:0 = `fflags`; bits 31:8 reserved (preserve). [S8] CSRs `frm`, `fflags`; pseudos `frcsr fscsr frrm fsrm frflags fsflags`. [S8]
-rm: 000 rne (nearest, ties to even), 001 rtz (toward zero), 010 rdn (toward -inf), 011 rup (toward +inf), 100 rmm (nearest, ties to max magnitude), 101/110 reserved, 111 dyn (in an `rm` field: use `frm`; reserved as a `frm` value). [S8] Assembler: optional last operand, lowercase (`fcvt.w.s a0,fa0,rtz`); omitted = `dyn`. [S20][E]
-Flags accrue until software clears them; the base ISA never traps on them. [S8] NV=0x10, DZ=0x08, OF=0x04, UF=0x02, NX=0x01 (fflags bit 4 down to bit 0) [S8]; NV and DZ also [E]. Divide-by-zero/invalid set flags and return defaults (+inf, canonical NaN). [S8][E] Canonical NaN: 0x7fc00000 (S), 0x7ff8000000000000 (D); payloads are not propagated. [S8][S9]
+rm: 000 rne (nearest, ties to even), 001 rtz (toward zero), 010 rdn (toward -inf), 011 rup (toward +inf), 100 rmm (nearest, ties to max magnitude), 101/110 reserved, 111 dyn (in an `rm` field: use `frm`; reserved as a `frm` value). [S8] Assembler: optional last operand, lowercase (`fcvt.w.s a0,fa0,rtz`); omitted = `dyn` [S20] for instructions that round; for widening conversions that never round (`fcvt.d.s`, `fcvt.d.w`, `fcvt.d.wu`) as 2.42 encodes rm=000 (RNE), as the spec recommends [S8] (objdump: `fcvt.d.w fa0,a0` = 0xd2050553, rm=0; `fcvt.s.w fa0,a0` = 0xd0057553, rm=7) [E].
+Flags accrue until software clears them; the base ISA never traps on them. [S8] NV=0x10, DZ=0x08, OF=0x04, UF=0x02, NX=0x01 (fflags bit 4 down to bit 0) [S8]; NV and DZ also [E]. Divide-by-zero sets DZ, invalid sets NV [S8]; x/0 returns a correctly signed infinity (1.0/0.0 = 0x7ff0000000000000, -1.0/0.0 = 0xfff0000000000000, fflags = 0x08 both times) [E]; invalid returns the canonical NaN [S8]. Canonical NaN: 0x7fc00000 (S), 0x7ff8000000000000 (D); payloads are not propagated. [S8][S9]
 ### 7.2 Conversions and moves (RV64)
 | instruction | notes |
 |---|---|
@@ -415,7 +415,7 @@ data: .float 1.0
 | `c.slli`, `c.srli/c.srai/c.andi` | shift / and with imm | srli/srai/andi x8-x15 only |
 | `c.mv rd,rs2` / `c.add rd,rs2` | `add rd,x0,rs2` / `add rd,rd,rs2` | rs2 != x0 |
 | `c.and c.or c.xor c.sub c.addw c.subw`; `c.nop c.ebreak` | same op on rd',rs2'; `nop`, `ebreak` | x8-x15; `addw/subw` RV64 |
-Not in the Zca list, so always 4 bytes with plain C: `mul*`, `sllw/srlw/sraw`, `slt*`, two-register branches, AMOs, FP arithmetic; FP loads/stores compress only via Zcd (C requires it with D). [S10][S11] Zcb is a separate extension that does add `c.mul`, `c.zext.*`, `c.sext.*`, `c.not` and more byte/halfword loads/stores, each still one base instruction [S31]; `-march=rv64gc` does not include it. Sizes asserted by the assembler itself [E]:
+Not in the Zca list, so always 4 bytes with plain C: `mul*`, `sllw/srlw/sraw`, `slt*`, two-register branches, AMOs, FP arithmetic; FP loads/stores compress only via Zcd (C requires it with D). [S10][S11] Zcb is a separate extension that does add `c.mul`, `c.zext.*`, `c.sext.*`, `c.not` and more byte/halfword loads/stores, each expanding to a single 32-bit instruction; some of those come from M/Zmmul, Zbb or Zba, which must then also be present [S31]; `-march=rv64gc` does not include it. Sizes asserted by the assembler itself [E]:
 ```asm
 # check: assemble march=rv64gc
 .macro ck n, i:vararg
@@ -533,7 +533,7 @@ exit: li a7, 93
 
 ## 13. Pitfalls
 1. A bare `_start` program: the linker can relax `la`/`lui+%lo` of near data into a `gp`-relative access while `gp` is 0 (qemu-user: `gp`=0 at entry [E]): SIGSEGV (status 139). Every `asm` block here that touches data carries `.option norelax`; fixes and the full explanation: `abi-calling-convention.md` "9. Linker relaxation and gp". [E]
-2. u32 compares: `sltu`/`bltu` are correct only if both operands are sign-extended; `lwu`/`zext.w` values against sign-extended ABI arguments compare wrong; `srli` on a sign-extended u32 shifts in the upper copies, use `srliw`. [S2][E]
+2. u32 compares: `sltu`/`bltu` are correct when both operands are extended the same way; `lwu`/`zext.w` values against sign-extended ABI arguments compare wrong; `srli` on a sign-extended u32 shifts in the upper copies, use `srliw`. [S2][E]
 3. `andi/ori/xori` immediates are sign-extended 12-bit: `andi a0,a0,0xfff` is rejected, `andi a0,a0,-1` is identity; `sltiu rd,rs,-1` compares with 2^64-1. [S1][E]
 4. `%pcrel_lo` takes the `auipc` label, not the symbol [S20]; out-of-range `j`/`jal` assembles and fails at link time, while out-of-range conditional branches silently become 8 bytes (3.4). [S20][E]
 5. `fcvt.w.s` with no rm uses `frm`, not truncation: use `rtz` for C casts [S8][S20][E]; an un-boxed narrow FP input reads as NaN [S9][E]; FP flags are sticky: `fsflags zero` before the region you inspect. [S8][E]

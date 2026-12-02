@@ -193,7 +193,7 @@ Every `[Sn]` marker in the reference maps to one entry. Quotes are copied verbat
 ## S18
 
 - URL: https://riscv.org/specifications/ratified/
-- Supports: riscv.org ratified-specs landing page: stage definitions (Draft, Stable, Frozen, Ratified).
+- Supports: riscv.org ratified-specs landing page: stage rules (ratified extensions are never revised; no changes allowed; everything subject to change). The stage names themselves are not among the quotes.
 - Quotes:
   > Ratified extensions are never revised.
   > These specifications are all free and publicly available.
@@ -696,6 +696,7 @@ Every `[Sn]` marker in the reference maps to one entry. Quotes are copied verbat
   > - Version 1 otherwise.
   > ext:i[], ext:e[], ext:m[], ext:a[], ext:f[], ext:d[], ext:q[], ext:c[],
   > ext:zicntr[], ext:zicsr[], ext:zifencei[], ext:zihintpause[], ext:zihpm[].
+  > ext:xhwacha[] names the Hwacha vector-fetch ISA extension
 
 ## S63
 
@@ -706,6 +707,7 @@ Every `[Sn]` marker in the reference maps to one entry. Quotes are copied verbat
   > : "+r" (__a0)
   > # define __SYSCALL_CLOBBERS "memory"
   > "v30", "v31", "vl", "vtype", "vxrm", "vxsat", "memory"
+  > "scall\n\t"
 
 ## S65
 
@@ -731,3 +733,19 @@ Every `[Sn]` marker in the reference maps to one entry. Quotes are copied verbat
 - Supports: `riscv_flush_icache` is syscall number 259 (ABI `riscv`). Fetched 2026-12-02.
 - Quotes:
   > 259	riscv	riscv_flush_icache		sys_riscv_flush_icache
+
+## S68
+
+- URL: https://raw.githubusercontent.com/riscv/riscv-isa-manual/main/src/priv/smepmp.adoc
+- Supports: Draft (main branch) privileged manual names the machine-level extension Smepmp. Fetched 2026-12-02.
+- Quotes:
+  > === ext:smepmp[] Extension for PMP Enhancements for memory access and execution prevention in Machine mode
+
+## S69
+
+- URL: https://raw.githubusercontent.com/riscv/riscv-isa-manual/main/src/unpriv/zalrsc.adoc
+- Supports: Draft (main branch) Zalrsc text: code between LR and SC is limited to the I or E base instruction set minus listed classes; retry code may branch backwards. Draft wording, not the ratified v20260120 text. Fetched 2026-12-02.
+- Quotes:
+  > ext:i[] or ext:e[] base instruction set, excluding loads, stores, backward jumps, taken backward
+  > * [#norm:constrained_lrsc_retry_code]#The code to retry a failing insn:lr[]/insn:sc[] sequence can contain backwards jumps
+  > and/or branches to repeat the insn:lr[]/insn:sc[] sequence, but otherwise has the same

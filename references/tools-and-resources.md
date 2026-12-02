@@ -1,11 +1,11 @@
 # Tools, simulators, test suites, resources, pitfalls (RV64 / Linux)
 
-Checked live on 2026-12-02. Tags: `[Sn]` = verbatim quote in `sources/tools.sources.md`; `[E]` = reproduced on this host (GNU binutils 2.42, QEMU 8.2.2 user mode, GDB 15.1, LLVM 18.1.3 unpacked from Ubuntu debs); `unverified` = neither sourced nor runnable here.
-Not installed here, so documented from their own READMEs and never run: Spike, pk, Sail, qemu-system, RARS, Ripes, Venus. Do not claim their output.
+Checked live on 2026-12-02. Tags: `[Sn]` = verbatim quote in `sources/tools.sources.md`; `[E]` = reproduced on this host (GNU binutils 2.42, QEMU 8.2.2 user mode, GDB 15.1, LLVM 18.1.3, riscv64-linux-gnu-gcc 13.3.0, qemu-system-riscv64 8.2.2); `unverified` = neither sourced nor runnable here.
+Not installed here, so documented from their own READMEs and never run: Spike, pk, Sail, RARS, Ripes, Venus. Do not claim their output. qemu-system-riscv64 8.2.2 is installed; one bare-metal test ran (section 2), no other example in this file was run with it.
 
 ## Contents
 1. Which tool answers which question
-2. QEMU user mode (the runner available here)
+2. QEMU user mode (the runner the checker uses)
 3. Spike/pk, Sail, riscv-opcodes, riscv-tests/arch-test
 4. Compiler Explorer (owner of all godbolt usage details)
 5. Teaching simulators (syscall conventions differ)
@@ -19,10 +19,10 @@ Not installed here, so documented from their own READMEs and never run: Spike, p
 
 | Question | Reach for | Note |
 |---|---|---|
-| Does my `_start` + raw-syscall program run? | `qemu-riscv64-static -cpu max` | only runner usable here [E] |
+| Does my `_start` + raw-syscall program run? | `qemu-riscv64-static -cpu max` | the runner `scripts/rv-run.sh` and the checker's `run` blocks use [E] |
 | What did the hart do instruction by instruction? | QEMU `-d in_asm,cpu`, `-strace`, `-g` + gdb-multiarch | section 2 |
 | What must this instruction do, executably? | Sail `sail_riscv_sim` | section 3 |
-| M/S-mode, CSR, trap-handler code | Spike, or `qemu-system-riscv64 -M virt` | neither runnable here; mark examples `# check: none` |
+| M/S-mode, CSR, trap-handler code | Spike, or `qemu-system-riscv64 -M virt` | Spike not installed; qemu-system 8.2.2 ran a bare-metal test (section 2); the checker runs such blocks with `# check: system` |
 | Bits of instruction X / is this bit pattern valid? | `as -al`, `llvm-mc --show-encoding` / `--disassemble`, `riscv-opcodes` | sections 3, 6 |
 | Is the assembler or my reading wrong? | assemble with GNU as and llvm-mc, compare | section 6 |
 | Compiler's idiom for X | Compiler Explorer | section 4 |
@@ -31,8 +31,9 @@ Not installed here, so documented from their own READMEs and never run: Spike, p
 
 ## 2. QEMU user mode
 
+The tools must be on PATH (or use `scripts/rv-run.sh p.s`, which assembles, links and runs under qemu-user); `p.s` is the `stdout="hi\n"` block below:
+
 ```console
-$ . env.sh   # PATH for riscv64-linux-gnu-{as,ld,objdump,readelf}, qemu-riscv64-static, gdb-multiarch
 $ riscv64-linux-gnu-as -march=rv64gc -o p.o p.s && riscv64-linux-gnu-ld -o p p.o && qemu-riscv64-static -cpu max ./p; echo $?
 ```
 
@@ -45,7 +46,25 @@ $ riscv64-linux-gnu-as -march=rv64gc -o p.o p.s && riscv64-linux-gnu-ld -o p p.o
 | `-one-insn-per-tb` | one guest instruction per translation block, for `-d` logs | [S43] |
 
 - linux-user default CPU is `max` [S44]. `-cpu rv64` has no V: a `vsetvli` program died with SIGILL (shell status 132); `-cpu rv64,v=true` ran it [E]. CPU models in 8.2.2: `any max rv64 shakti-c sifive-e51 sifive-u54 thead-c906 veyron-v1 x-rv128` [E].
-- User mode emulates a Linux kernel, not a platform: it translates syscalls for a Linux program [S43]; no M-mode, no trap handler of yours. For that use `qemu-system-riscv64 -M virt` ("a platform which does not correspond to any real hardware" [S45]); unverified here.
+- User mode emulates a Linux kernel, not a platform: it translates syscalls for a Linux program [S43]; no M-mode, no trap handler of yours. For that use `qemu-system-riscv64 -M virt` ("a platform which does not correspond to any real hardware" [S45]). qemu-system-riscv64 8.2.2 ran the block below, linked with `ld -Ttext=0x80000000`, as `qemu-system-riscv64 -M virt -bios none -nographic -kernel bm`: `csrr a0,mhartid` executed without a trap, `k` came out of the UART at `0x10000000`, and the store of `0x5555` to `0x100000` ended QEMU with status 0 [E].
+
+```asm
+# check: system exit=0 stdout="k\n"
+.text
+.globl _start
+_start:
+  li t0, 0x10000000  # virt UART data register
+  li t1, 'k'
+  sb t1, 0(t0)
+  li t1, '\n'
+  sb t1, 0(t0)
+  csrr a0, mhartid   # machine-level CSR; no trap here, else no exit 0
+  li t0, 0x100000    # virt sifive_test device
+  li t1, 0x5555      # 0x5555 = exit 0
+  sw t1, 0(t0)
+1: j 1b
+```
+
 - QEMU hides hardware limits: a misaligned `lw` returned the right data although the spec allows trapping [E]. Its memory-ordering behaviour was not checked: `unverified`.
 
 ```asm
@@ -75,7 +94,9 @@ a7             0x40	64
 a0             0x1	1
 pc             0x100f8	0x100f8 <_start+16>
 => 0x100f8 <_start+16>:	ecall
-   0x100fc <_start+20>:	li	a7,93
+   0x100fc <_start+20>:	addi	a0,a0,-3
+hi
+0x00000000000100fc in _start ()
 ```
 A harmless `warning: BFD: ... system-supplied DSO ... corrupt string table index` appears; ignore it. Break addresses come from `objdump -d`.
 
@@ -105,23 +126,23 @@ f:
         ret
 ```
 - Same call with id `gnuasriscv64g1420`, `"lang":"assembly"`, source `.text\nf:\n  addiw a0, a0, 1\n  ret\n`, `userArguments` `-march=rv64gc`, `"binary":true` returned code 0 and `f:` / `addiw a0,a0,1` / `ret` [E].
-- `binary:false` (compiler asm) keeps pseudos and `%hi`/`%lo` (`lui a4,%hi(g)`, `sw a5,%lo(g)(a4)`); `binary:true` links and disassembles with real addresses (`lui a4,0x12`, `sw a5,16(a4) # 12010 <g>`) and adds linker-made text (`_PROCEDURE_LINKAGE_TABLE_`, a `main` stub, `load_gp`) [E: `rv64-cgcc1420`, `-O2 -march=rv64gc -mabi=lp64d`, source `int g; extern int bar(int); int f(int x){ g=x; return bar(x)+g; } int bar(int y){return y;}`, same request as above with `binary` toggled]. Compiler idioms to expect: `debugging-and-reading.md` "Recognising compiler idioms".
+- `binary:false` (compiler asm) keeps pseudos and `%hi`/`%lo` (`lui a4,%hi(g)`, `sw a5,%lo(g)(a4)`); `binary:true` links and disassembles with real addresses (`lui a4,0x12`, `sw a5,16(a4) # 12010 <g>`) and adds linker-made text (`_PROCEDURE_LINKAGE_TABLE_`, a `main` stub, `load_gp`). This output was seen once on godbolt gcc 14.2.0 on 2026-12-02 and could not be re-run (godbolt.org not reachable from this host): `unverified`. Output differs between gcc versions: local riscv64-linux-gnu-gcc 13.3.0 with the same source and flags inlines `bar` and emits `sw a0,.LANCHOR0,a4` [E: `riscv64-linux-gnu-gcc -O2 -march=rv64gc -mabi=lp64d -S -o - g.c`]. Original request: `rv64-cgcc1420`, `-O2 -march=rv64gc -mabi=lp64d`, source `int g; extern int bar(int); int f(int x){ g=x; return bar(x)+g; } int bar(int y){return y;}`, same request as above with `binary` toggled. Compiler idioms to expect: `debugging-and-reading.md` "Recognising compiler idioms".
 - It compiles; it does not run your syscall program: `supportsExecute` is false for all 96 riscv C compilers on 2026-12-02 (343 non-RISC-V C compilers report true, so the field is real; the C++ list has the same 96, none executable) [E: `https://godbolt.org/api/compilers/c?fields=id,instructionSet,supportsExecute`]. Pass `-march` explicitly (pitfall 1).
 - Source sent to godbolt.org leaves the machine: send minimal reduced examples, never project code.
 
 ## 5. Teaching simulators: RARS, Venus, Ripes
 
-Their `ecall` ABIs are SPIM/MARS-style, not Linux: RARS takes the number in `a7` with print_int = 1 and print_string = 4 [S10]; so does the Ripes 2.0.0 table (2.1.0+ is documented only in the app) [S14]; Venus takes it in `a0` [S12]; Linux numbers are in `a7` with write 64, exit 93 [S31][S33]. The concrete collision: RARS `a7=4` is Linux `io_getevents` and `a7=1` is `io_destroy` [S33], so a RARS-style program under QEMU prints nothing and exits 38 (-ENOSYS) [E: `li a7,4; ecall; neg a0,a0; li a7,93; ecall` under `qemu-riscv64-static -strace` printed `io_getevents(0,0,0,0,0,0) = -1 errno=38`; real Linux would return its own errno for those arguments, `unverified`]. RARS's "all registers besides the output are guaranteed not to change" [S10] is its documented rule; on Linux the result is in `a0` only, while syscall(2) lists `a0` and `a1` as return registers [S31], so keep no live data in `a1` (pitfall 6). Use them to single-step in a GUI, never as an oracle for Linux behaviour.
+Their console-I/O `ecall` numbers are SPIM/MARS-style, not Linux: RARS takes the number in `a7` with print_int = 1 and print_string = 4, next to a few Linux-numbered calls (Read 63, Write 64, Exit2 93) [S10]; so does the Ripes 2.0.0 table, which also has exit 93 (2.1.0+ is documented only in the app) [S14]; Venus takes it in `a0` [S12]; Linux numbers are in `a7` with write 64, exit 93 [S31][S33]. The concrete collision: RARS `a7=4` is Linux `io_getevents` and `a7=1` is `io_destroy` [S33], so a RARS-style program under QEMU prints nothing and exits 38 (-ENOSYS) [E: `li a7,4; ecall; neg a0,a0; li a7,93; ecall` under `qemu-riscv64-static -strace` printed `io_getevents(0,0,0,0,0,0) = -1 errno=38`; real Linux would return its own errno for those arguments, `unverified`]. RARS's "all registers besides the output are guaranteed not to change" [S10] is its documented rule; on Linux the result is in `a0` only, while syscall(2) lists `a0` and `a1` as return registers [S31], so keep no live data in `a1` (pitfall 6). Use them to single-step in a GUI, never as an oracle for Linux behaviour.
 
 ## 6. Encoders/decoders and a second opinion
 
 | Tool | Does | Limits |
 |---|---|---|
 | `riscv64-linux-gnu-as -march=X -aln=/dev/stdout` | listing with encodings | with C enabled, compresses silently (pitfall 3) [E] |
-| `objdump -d` / `-dr` / `-M no-aliases` / `-M numeric` | disassemble ELF | hides 16-bit vs 32-bit forms [S26][E]; only `numeric`, `no-aliases`, `priv-spec=` exist [E] |
+| `objdump -d` / `-dr` / `-M no-aliases` / `-M numeric` | disassemble ELF | default mnemonics hide 16-bit vs 32-bit forms [S26]; the hex column shows 4 vs 8 digits and `-M no-aliases` prints `c.lwsp` [E: `objdump -d -M no-aliases` on `lw a2,8(sp)` built with `-march=rv64gc`]; only `numeric`, `no-aliases`, `priv-spec=` exist [E] |
 | `objdump -D -b binary -m riscv:rv64` | decode raw words | "any instruction whose encoding matches one of the standard RV32/RV64GC extensions" [S26]; `vadd.vv` printed as `.insn` [E] |
 | `readelf -A x.o` | arch string the assembler recorded (`Tag_RISCV_arch`) | [E] |
-| `llvm-mc -triple=riscv64 -mattr=+v -show-encoding x.s` | assemble and print bytes | `-mattr=a1,+a2,-a3` [S48] |
+| `llvm-mc -triple=riscv64 -mattr=+v -show-encoding x.s` | assemble and print bytes | `--mattr=<a1,+a2,-a3,...>` [E: `llvm-mc --help`, 18.1.3] |
 | `echo "0x.. 0x.." \| llvm-mc --disassemble -triple=riscv64 -mattr=+v` | decode hex bytes | "Parse a series of hex bytes, and print the result out as assembly syntax." [S48] |
 | `llvm-objdump -d --mattr=+v x.o` | disassemble | "On the others, --mcpu or --mattr is needed to enable some instruction sets. Disabled instructions are displayed as <unknown>." [S49]; 18.1.3 printed `vadd.vv` without `--mattr` when `.riscv.attributes` was present, `<unknown>` after `objcopy --remove-section .riscv.attributes` [E] |
 | rvcodec.js https://luplab.gitlab.io/rvcodecjs/ | web encode/decode; accepts asm or `0x38150113` | no Zb*/V; "semi-maintenance mode" [S15] |
@@ -166,8 +187,8 @@ LLVM targets the ratified spec ("LLVM aims to implement the most recent ratified
 
 Is extension X ratified, and at what version?
 1. Look X up in the Confluence table. Row present = ratified; "Extensions with hyperlinks reflect specifications that are completely ratified by RISC-V but have not yet been merged into the final specifications." No link = in the published volumes [S21].
-2. For merged ones, the volume preface lists versions and says "all of which have been ratified" [S24].
-3. Stage words: Draft/Stable/Frozen/Ratified; "Ratified extensions are never revised." [S18]
+2. For merged ones, the volume preface has a module list introduced by "all of which have been ratified:" [S24] (that the list carries versions is `unverified`: not in the quote).
+3. Stage words: Draft/Stable/Frozen/Ratified (names `unverified`: not in the quotes); "Ratified extensions are never revised." [S18]
 4. Cross-check what your tool implements: Spike/Sail READMEs list versions [S1][S4]; unratified ones sit behind flags (Sail `--enable-experimental-extensions` [S4]) or `experimental-` prefixes in LLVM [S47].
 5. A GitHub-release PDF of the manual is a draft; "Official versions ... are available at the RISC-V International website" [S22].
 
@@ -182,15 +203,15 @@ Rules from the unprivileged manual's naming chapter [S23] and toolchain conventi
 | `Su` | user-level (draft manual only [S62]) | |
 | `Ss`, `Sv` | supervisor-level; `Sv` is virtual-memory | `Svnapot Svpbmt Sv39` (as listed in [S4]) |
 | `Sh` | hypervisor-level | `Shcounterenw` (as listed in [S4]) |
-| `Sm` | machine-level | `Smepmp` |
-| `X` | non-standard (vendor) | `Xhwacha` |
+| `Sm` | machine-level | `Smepmp` (draft manual [S68]) |
+| `X` | non-standard (vendor) | `Xhwacha` (draft manual [S62]) |
 
 - Ratified text (v20260120) vs draft (`main`): the ratified chapter orders extensions by its Table 1 ("RV32IMACV is legal, whereas RV32IMAVC is not") and defaults the version to "the version present at that time" numbering started, e.g. `RV32I` = `RV32I2` [S23]. The draft adds a canonical list (base, one-letter `MAFDQCBVPH`, Z, Su, Ss, Sv, Sh, Sm, X) and default versions (2 for `i e m a f d q c zicntr zicsr zifencei zihintpause zihpm`, else 1) [S62].
 - Case and order: the manual says names are case insensitive [S23]; toolchain conventions say tools are case sensitive, accept non-canonical order, first letter `i`, `e` or `g`; multi-letter names are `_`-separated [S26][S23]. GNU as 2.42 [E]: accepted `rv64gvc`, `rv64gc_zbb_zba`; rejected `RV64GC` (`ISA string cannot contain uppercase letters`) and `rv64vcg` (`first ISA extension must be `e', `i' or `g'`).
 - Version suffix `<major>p<minor>`; `p0` may be omitted; `rv32i2p2` is I version 2.2; `rv32i2_p2` is I 2.0 plus P 2.0 [S23].
 - `G` = `IMAFDZicsr_Zifencei` [S23]; toolchains: `IMAFD_Zicsr_Zifencei` for spec 20190608 or later, `IMAFD` for 2.2 or earlier [S26]. GNU as 2.42: `-march=rv64g` and `-march=rv64g_zicsr_zifencei` both record `rv64i2p0_m2p0_a2p0_f2p0_d2p0_zmmul1p0` (no `zicsr`/`zifencei`); `-march=rv64gcv_zba` records `v1p0` plus implied `zve*`/`zvl*` [E]. Spell `_zicsr_zifencei` out anyway (pitfall 2).
 - `rv32i_zicsrzifence` is read as one extension named `zicsrzifence` [S26]; GNU as 2.42 agrees: `rv64gc_zicsrzifencei: unknown prefixed ISA extension `zicsrzifencei'` [E].
-- Profile names in `-march`: current GNU docs say `-march=RVI20U64` is valid [S28]; toolchain conventions define `-march=rva22u64` = `rv64gcb_zic64b_zicbom_...` [S26]. GNU as 2.42 rejects both (`rva22u64: ISA string must begin with rv32 or rv64`, `RVA22U64: ISA string cannot contain uppercase letters`) [E]. Web docs describe the newest binutils, not the installed one: spell out the ISA string.
+- Profile names in `-march`: current GNU docs accept profile names in `-march` (`-march=ISA|Profiles|Profiles_ISA`) [S28]; toolchain conventions define `-march=rva22u64` = `rv64gcb_zic64b_zicbom_...` [S26]. GNU as 2.42 rejects both (`rva22u64: ISA string must begin with rv32 or rv64`, `RVA22U64: ISA string cannot contain uppercase letters`) [E]. Web docs describe the newest binutils, not the installed one: spell out the ISA string.
 - Ratified vs draft vs vendor: ratified = Confluence list and volume prefaces (section 7); draft = GitHub drafts, LLVM `experimental-*`, Sail's experimental flag; vendor = `X`. What an object was built for: `readelf -A x.o` [S27][S28].
 
 ## 9. Reading list
@@ -215,8 +236,8 @@ One row per pitfall; the owner file holds the detail and proof. Keys: isa = `isa
 | # | Pitfall | Fix | Evidence | Detail |
 |---|---|---|---|---|
 | 1 | `as` default arch is `rv64imafd`+`zmmul`: no C, no Zba, no V; configure-time (`--with-arch`), differs between builds | always pass `-march=...` (underscore-separated) | [E] readelf -A; [S28][S26] | asm "`-march`, `-mabi`, CLI" |
-| 2 | Zicsr/Zifencei are not gated by GNU as 2.42 (default ISA spec) or LLVM: `csrr`, `fence.i` assemble under `rv64i`; `-march=rv64g` does not record them | still list `_zicsr_zifencei` (`G` includes them [S23]; LLVM calls ungated behaviour a variance [S47]) | [E][S47][S23][S26] | asm "GNU as vs LLVM integrated assembler" |
-| 3 | With C enabled GNU as silently compresses (`lw a2,8(sp)` became 2 bytes); `objdump` prints compressed ops without `c.` | `.option push` / `norvc` / `pop` for size-sensitive regions | [E][S29][S26] | isa "C extension" |
+| 2 | Zicsr/Zifencei are not gated by GNU as 2.42 (default ISA spec) or LLVM: `csrr`, `fence.i` assemble under `rv64i`; `-march=rv64g` does not record them | still list `_zicsr_zifencei` (`G` includes them [S23]; LLVM documents that it does not gate them [S47]) | [E][S47][S23][S26] | asm "GNU as vs LLVM integrated assembler" |
+| 3 | With C enabled GNU as silently compresses (`lw a2,8(sp)` became 2 bytes); default `objdump` mnemonics have no `c.` (`-M no-aliases` shows it) | `.option push` / `norvc` / `pop` for size-sensitive regions | [E][S29][S26] | isa "C extension" |
 | 4 | `objdump -D -b binary` cannot decode V/Zb* (`.insn`) | `llvm-mc --disassemble -mattr=+v` or an ELF built with the right `-march` | [E][S26][S48] | section 6 |
 | 5 | `.align n` is log2 bytes on RISC-V (`.align 3` = 8) | `.p2align` / `.balign 8` | [S27][S29][E] | asm "Directives" |
 | 6 | Linux syscall: number `a7`, args `a0..a5`, result in `a0` only; the kernel restores `a1-a7`, but syscall(2) also lists `a1` as a second return register, so keep no live data in `a1` across a call you have not checked; x86-64 and teaching-sim numbers are wrong (write 64, exit 93, exit_group 94, openat 56, no `open`) | follow the table; RARS's "registers do not change" rule does not carry over | [S31][S33][S10]; kernel restore of `a1-a7`: linux file, "Syscall ABI" | linux "Syscall ABI", "Syscall numbers" |
@@ -224,7 +245,7 @@ One row per pitfall; the owner file holds the detail and proof. Keys: isa = `isa
 | 8 | Exit status is `status & 0xFF`: `exit(300)` is 44 | keep codes below 256 | [S32][E] | linux "Runnable programs" |
 | 9 | `_start` is not a function: `ret` from it segfaulted (status 139) | end with `exit`/`exit_group`; argc is at `0(sp)` | [E] | linux "Process entry state and initial stack" |
 | 10 | `sp` must be 16-byte aligned at procedure entry and stay so; it was 16-aligned at `_start` | adjust `sp` in multiples of 16 | [S25][E] | abi "Stack, frames, frame pointer, red zone" |
-| 11 | Register contracts: procedures "should not modify" `gp`, `tp`; `ra a0-a7 t0-t6` are not preserved across calls; glibc's `ecall` wrapper declares only `a0` as output and `memory` (plus vector state) as clobbered, i.e. assumes other GPRs survive [S63] | across a procedure call keep live values in `s0-s11`; across a bare `ecall` the result is `a0` only (pitfall 6) | [S25][S31][S63] | abi "Registers and who saves what" |
+| 11 | Register contracts: procedures "should not modify" `gp`, `tp`; `ra a0-a7 t0-t6` are not preserved across calls; glibc's inline syscall wrapper (`scall`, the old name of `ecall` [S63]; GNU as 2.42 encodes both as `00000073` [E]) declares only `a0` as output and `memory` (plus vector state) as clobbered, i.e. assumes other GPRs survive [S63] | across a procedure call keep live values in `s0-s11`; across a bare `ecall` the result is `a0` only (pitfall 6) | [S25][S31][S63] | abi "Registers and who saves what" |
 | 12 | `gp` setup is destroyed by linker relaxation (`la gp,__global_pointer$` becomes `mv gp,gp`) | wrap it in `.option push` / `norelax` / `pop` | [S29][E] | abi "Linker relaxation and gp" |
 | 13 | `lui` sign-extends: `lui a0,0x80000` is `0xFFFFFFFF80000000`; `li a0,0x80000000` needs `addiw`/`li`+`slli` | use `li`; check sign with `bgez` | [S36][E] | isa "RV64I" |
 | 14 | `*W` ops and `lw` sign-extend; `lwu` zero-extends; `addw` ignores upper input bits | `sext.w`/`addiw rd,rs,0` to normalise; psABI keeps 32-bit values sign-extended | [S36][S25][E] | isa "RV64I"; abi "Integer calling convention" |
@@ -236,7 +257,7 @@ One row per pitfall; the owner file holds the detail and proof. Keys: isa = `isa
 | 20 | Pseudos use hidden scratch: `call` uses `ra`, `tail` uses `t1` (`t2` with Zicfilp), `lw rd,sym` uses `rd`, `sw rs,sym,rt` clobbers `rt`; `call t0,sym` still uses `t1` as the `auipc` temp; the manual's `tail sym, rt` is rejected by GNU as 2.42 (`illegal operands`) and llvm-mc 18 | `jump sym, t0` to choose the scratch; no live `t1` across `tail`/`call` | [S27][E] | asm "Pseudo-instruction table" |
 | 21 | Conditional branch ±4 KiB, `jal` ±1 MiB; GNU as inverts an unreachable conditional branch + `jal`, but beyond 1 MiB `ld` fails: `relocation truncated to fit: R_RISCV_JAL` (`--section-start=.far=0x200000` fails, `0x100000` links [E]) | `jump sym, rt` or `call sym` (auipc+jalr) | [S37][S27][E] | asm "Addresses, PIC, calls" |
 | 22 | Misaligned loads/stores "may either complete execution successfully or raise an exception"; Linux supports scalar ones but "they may perform poorly"; QEMU-user returned right data | align naturally; do not trust the simulator | [S37][S35][E] | isa "RV64I" |
-| 23 | LR/SC loops must be "constrained": at most 16 sequential instructions, only base-I between LR and SC (no loads, stores, backward jumps, taken backward branches, JALR, FENCE, SYSTEM; no M or F/D); retry code after a failed SC may branch back; unconstrained loops may never succeed | keep the loop tight or use AMOs | [S39] | isa "A extension (Zaamo + Zalrsc)" |
+| 23 | LR/SC loops must be "constrained": at most 16 sequential instructions, only base-I between LR and SC (no loads, stores, backward jumps, taken backward branches, JALR, FENCE, SYSTEM; so no M or F/D); retry code after a failed SC may branch back; unconstrained loops may never succeed. "base" and the retry rule are quoted from the draft [S69]; the ratified quote is cut before them [S39] | keep the loop tight or use AMOs | [S39][S69] | isa "A extension (Zaamo + Zalrsc)" |
 | 24 | Writing code then executing it needs `fence.i` (Zifencei is "the only standard mechanism" [S40]). Linux userspace must not emit `fence.i` by default ("the default Linux ABI prohibits the use of fence.i in userspace applications" [S66]) | Linux: `__riscv_flush_icache(3)` / `riscv_flush_icache` (syscall 259 [S67]), flushes "on all threads in the current process" by default [S65]; `fence.i` only after the `PR_RISCV_SET_ICACHE_FLUSH_CTX` prctl [S66]. Bare metal: `fence.i` after the stores | [S40][S65][S66][S67] | isa "Zicsr and Zifencei" |
 | 25 | A sequentially consistent simulator hides RVWMO bugs ("Spike is sequentially consistent") | use `fence`/`aq`/`rl` per the memory model; sim passes are not proof | [S1] | isa "A extension (Zaamo + Zalrsc)" |
 | 26 | QEMU `-cpu rv64` lacks V (SIGILL); linux-user default is `max`; qemu-user emulates Linux syscalls, not a platform | run with `-cpu max` (the checker does) | [S44][S43][E] | linux "qemu-user" |

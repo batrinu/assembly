@@ -6,10 +6,10 @@ Contents: 1 Spec locations · 2 State · 3 vset* and AVL · 4 Policy and masking
 
 ## 1. Spec locations and toolchain spelling
 
-- Current RVV text: `riscv/riscv-isa-manual` `src/unpriv/zv.adoc`, which includes `vector-common.adoc` (all instruction text) and `v-st-ext.adoc` (the V extension itself, 69 lines `[E]`) [S1]. `riscvarchive/riscv-v-spec` is the archived pre-ratification draft (`gh api` archived=true `[E]`; README still says 1.0 is "undergoing public review"); do not cite it [S3].
+- Current RVV text: `riscv/riscv-isa-manual` `src/unpriv/zv.adoc`, which includes `vector-common.adoc` (base V instruction text; `zve*`, `zvfh*`, `zvbb`, `zvbc` etc. are separate included files `[E]` grep `include::`) and `v-st-ext.adoc` (the V extension itself, 69 lines `[E]`) [S1]. `riscvarchive/riscv-v-spec` holds the pre-ratification draft (README still says 1.0 is "undergoing public review"; its GitHub archived flag is `unverified`, the API was not reachable); do not cite it [S3].
 - Optimisation guide: `riscv-non-isa/riscv-optimization-guide` is gone (404 `[E]`); live copy `gitlab.com/riseproject/riscv-optimization-guide`, rendered at `riscv-optimization-guide.riseproject.dev` [S21].
 - V = `Zve64d` + F + D, and **VLEN >= 128 is the only VLEN guarantee** [S2]. RVA23 mandates V, RVA22 makes it optional [S28][S29].
-- binutils 2.42 `-march=`: `v` implies `zve*`/`zvl*b` (`readelf -A` shows `v1p0_zve32f zve32x zve64d zve64f zve64x zvl128b zvl32b zvl64b`) `[E]`; profile names and bare `b` are rejected (spell `_zba_zbb_zbs`), and `zimop zcmop za64rs zic64b zicclsm ziccif supm` are unknown `[E]` (`-march=rva23u64`: "ISA string must begin with rv32 or rv64"; `-march=rv64gcb`: "cannot find default versions of the ISA extension `b`").
+- binutils 2.42 `-march=`: `v` implies `zve*`/`zvl*b` (`as -march=rv64gcv` then `readelf -A`: `rv64i2p0_m2p0_a2p0_f2p0_d2p0_c2p0_v1p0_zmmul1p0_zve32f1p0_zve32x1p0_zve64d1p0_zve64f1p0_zve64x1p0_zvl128b1p0_zvl32b1p0_zvl64b1p0`) `[E]`; profile names and bare `b` are rejected (spell `_zba_zbb_zbs`), and `zimop zcmop za64rs zic64b zicclsm ziccif supm` are unknown `[E]` (`-march=rva23u64`: "ISA string must begin with rv32 or rv64"; `-march=rv64gcb`: "cannot find default versions of the ISA extension `b`").
 - Every program below starts with `.option norelax`: without it `ld` may rewrite `la` to `gp`-relative and a bare `_start` has `gp`=0 (SIGSEGV). Cause and fix: `abi-calling-convention.md` section 9.
 
 ## 2. Architectural state
@@ -24,7 +24,7 @@ Contents: 1 Spec locations · 2 State · 3 vset* and AVL · 4 Policy and masking
 | VLMAX | `LMUL*VLEN/SEW` [S5]. `vsetvl` value = `vma<<7 \| vta<<6 \| vsew<<3 \| vlmul`: `e32,m1,ta,ma` = 0xD0 (`vsetvli t1,zero,e32,m1,ta,ma` assembles to `0d007357` `[E]`) |
 | Groups | LMUL 2/4/8 need register numbers that are multiples of LMUL, else reserved [S5]; a mask always occupies one register [S5] |
 | `vstart` | set by traps, reset to 0 by every vector instruction; non-zero can run "substantially slower"; do not write it [S9] |
-| Reset | recommended: `vill` set, `vl`=0 [S18]; a fresh qemu-user process had `vl`=0 `[E]` |
+| Reset | recommended: `vill` set, `vl`=0 [S18]; a fresh qemu-user process had `vl`=0 and `vill`=0 (QEMU 8.2.2, `-cpu max` and VLEN 128/1024: `csrr` of `vl`/`vtype` at `_start`) `[E]` |
 
 At the guaranteed VLEN=128, VLMAX = 16/8/4/2 elements at e8/e16/e32/e64 with LMUL=1, times LMUL (m8: 128/64/32/16) [S5]. Combinations with SEW > LMUL*ELEN (e16 below mf4, e32 below mf2, e64 below m1) are not guaranteed legal and depend on VLEN: `e64,mf8` sets `vill` at VLEN 128/256 but gives `vl`=1 at VLEN 512 and 2 at VLEN 1024 under QEMU `[E]`. Probe `vill` with a reserved encoding (`vsew`=0b100), as in section 3.
 
@@ -95,7 +95,7 @@ Passes at VLEN 128/256/512/1024 `[E]` (`-cpu rv64,v=on,vlen=N,vext_spec=v1.0`).
 | 1 | 1 | agnostic | agnostic |
 
 - The spec makes `ta|tu` and `ma|mu` mandatory in `vsetvli`/`vsetivli` syntax [S6]. `[E]` binutils 2.42 accepts them omitted without a warning: `vsetvli t0,a0,e8,m1` encodes `tu,mu` (0x000572d7), `...,ta` alone encodes `ta,mu`. Always write both.
-- Agnostic = keep the old value or write all 1s, per element, may differ between runs of the same instruction; a simple in-order core may just run undisturbed. Mask-producing instructions always treat the destination tail as agnostic [S6]. Agnostic is never zero.
+- Agnostic = keep the old value or write all 1s, per element, may differ between runs of the same instruction; a simple in-order core may just run undisturbed. Mask-producing instructions always treat the destination tail as agnostic [S6]. Agnostic never means "set to zero": an agnostic element holds its old value (which can be zero) or all 1s [S6]. `[E]` old `v16`=0, `vsetivli x0,1,e32,m1,ta,ma`, `vadd.vi v16,v16,5`: tail element 1 reads 0 under `qemu-riscv64-static -cpu max`, all 1s with `-cpu max,rvv_ta_all_1s=on`.
 - Element classes: prestart (`< vstart`), body (`vstart..vl-1`), active = body and mask bit set, inactive = body and mask bit clear, tail (`>= vl`) [S10]. Inactive elements never trap; masked loads/stores touch memory only for active elements [S10].
 - Mask comes only from `v0`; `.t` runs where the bit is 1. A masked instruction's destination group may not overlap `v0` unless it writes a mask or reduction scalar (reserved otherwise) [S10]. The guide prefers non-mask data outside `v0` [S21].
 - `vl=0`: no destination element is updated, agnostic ones included; instructions writing x/f registers still run [S10].
@@ -321,7 +321,7 @@ fail:
 | Overlap | dest may overlap a source group only if same EEW; or dest narrower and starts at the source's lowest register; or dest wider, source EMUL >= 1, and dest's highest register = source's highest [S15]. Overlap with different EEW forces tail+mask agnostic [S15] |
 | Mixed EEW | one register read with two EEWs in one instruction is reserved [S15] |
 | Reductions | `vred{sum,and,or,xor,minu,min,maxu,max}.vs vd,vs2,vs1`: scalar in `vs1[0]`, result `vd[0]`; inactive elements excluded, scalar always included; `vd[1..]` is tail; `vl=0` leaves `vd` untouched (a scalar copy-through must be explicit); `vstart != 0` traps [S16] |
-| Widening reductions | `vwredsum[u].vs`: 2*SEW accumulator, wraps on overflow [S16] |
+| Widening reductions | `vwredsum[u].vs`: 2*SEW accumulator, wraps on overflow [S16] (Q9) |
 | FP reductions | ordered `vfredosum` vs unordered `vfredusum`: section 17 |
 
 SEW change mid-iteration with the `x0,x0` form (ratio 4 kept): widening multiply, shift, narrowing.
@@ -404,12 +404,12 @@ fail:
 
 ## 9. Pitfalls
 
-1. **Stale `vl`/`vtype`**: calls, syscalls and callees invalidate them (section 8). Re-run `vsetvli` after every call/`ecall`; keep no live vector data across them. Linux master discards the state at syscall entry: `riscv_v_vstate_discard` fills `v0 v8 v16 v24` with ones under a preceding `vsetvli ..., e8, m8, ta, ma` and writes an illegal `vtype`, so the next vector instruction after an `ecall` takes SIGILL until a `vset*` runs [S51][S52]. `[E]` qemu-user does not do this (after `getpid`, `vl`=3, `vill`=0 and `v8[0]`=5 all survived), so code relying on persistence passes under QEMU and breaks on Linux.
+1. **Stale `vl`/`vtype`**: calls, syscalls and callees invalidate them (section 8). Re-run `vsetvli` after every call/`ecall`; keep no live vector data across them. Linux master discards the state at syscall entry: `riscv_v_vstate_discard` fills `v0 v8 v16 v24` with ones under a preceding `vsetvli ..., e8, m8, ta, ma` and writes an illegal `vtype`, so the next `vtype`-dependent vector instruction after an `ecall` takes SIGILL until a `vset*` runs (whole-register loads/stores do not depend on `vtype`, item 2) [S51][S52][S7]. `[E]` qemu-user does not do this (after `getpid`, `vl`=3, `vill`=0 and `v8[0]`=5 all survived), so code relying on persistence passes under QEMU and breaks on Linux.
 2. **`vill`**: a vector instruction that depends on `vtype` raises illegal-instruction while `vill=1`; `vset*` and whole-register loads/stores do not depend on it [S7]. `[E]` qemu-user: SIGILL, from `vsetvl` with `vsew`=0b100 then `vadd.vv` (handler exits 7, program below). An LMUL-misaligned group (`e8,m2` then `vadd.vv v1,v2,v4`, accepted by the assembler) also SIGILLs `[E]`; the spec calls such encodings reserved [S5].
 3. **Detecting pre-1.0 vector hardware** (RVV 0.7.1/XTheadVector): HWCAP cannot tell versions apart; `vsetvli ..., ta, ma` sets `vill` on such a core, so test the `vtype` sign bit; do not pick the RVV version only at compile time [S21].
 4. **Assuming VLEN**: only `VLEN >= 128` is guaranteed [S2]. Derive sizes from `vl`/`vlenb`; vector state cannot migrate between harts that differ in VLEN/ELEN [S4]. `e64,mf8` legality and `vl` for VLMAX<AVL<2*VLMAX vary (sections 2, 3).
-5. **`vsetvli x0,x0`** keeps `vl`; in a fresh process `vl=0`, so the next `vle`/`vmv.v.i` writes nothing `[E]`. Start with `rd != x0`, or `vsetivli`.
-6. **Agnostic is neither zero nor stable**; QEMU's default hides the 1s (section 4). Say `tu`/`mu` whenever old contents matter [S6].
+5. **`vsetvli x0,x0`** keeps `vl`; in a fresh qemu-user process `vl=0` and `vill=0`, so the next `vle`/`vmv.v.i` writes nothing `[E]` (QEMU 8.2.2, `-cpu max`, VLEN 128 and 1024). Where `vill=1` at start (the recommended reset state [S18]), the `x0,x0` form is reserved [S8]. Start with `rd != x0`, or `vsetivli`.
+6. **Agnostic is not zeroing and not stable**; QEMU's default hides the 1s (section 4). Say `tu`/`mu` whenever old contents matter [S6].
 7. **Immediate ranges**: `vadd.vi` simm5 (-16..15), `vsetivli` AVL 0..31, scalar load/store/`addi` 12-bit; the assembler says `illegal operands` (scalar, 2048), "value must be -16...15" (`vadd.vi` 16) and "improper CSRxI immediate (32)" (`vsetivli`) `[E]`.
 8. **`vstart`**: never write it; reductions and `vcompress` with `vstart != 0` trap [S9][S16][S57].
 9. **Widening at LMUL=8**, overlapping groups of different EEW, or one register with two EEWs in an instruction are reserved [S15]. Permutes have their own overlap rules (section 18).
@@ -446,7 +446,7 @@ exit:
 
 ## 10. What is and is not portable to assume
 
-Safe: V on RVA23 (not RVA22, section 13); VLEN >= 128 and `vlenb` readable in U-mode; precise traps on V [S2][S4]; LMUL 1/2/4/8 and fractions down to SEWmin/min(ELEN,VLEN) [S5]; `vl = AVL` when AVL <= VLMAX and `vl >= ceil(AVL/2)` when AVL < 2*VLMAX [S8]; misaligned scalar and vector accesses work, Zicclsm [S27][S28][S29]; Zicntr exists [S27]; B = Zba+Zbb+Zbs on RVA22/RVA23 [S28][S29]; Zicond and Zvbb on RVA23 [S29].
+Safe: V on RVA23 (not RVA22, section 13); VLEN >= 128 and `vlenb` readable in U-mode; precise traps on V [S2][S4]; LMUL 1/2/4/8 and fractions down to SEWmin/min(ELEN,VLEN) [S5]; `vl = AVL` when AVL <= VLMAX and `vl >= ceil(AVL/2)` when AVL < 2*VLMAX [S8]; misaligned loads and stores to cacheable coherent main memory are supported, Zicclsm [S27][S28][S29] (Linux supports misaligned vector accesses only with Zicclsm [S43]); Zicntr exists [S27]; B = Zba+Zbb+Zbs on RVA22/RVA23 [S28][S29]; Zicond and Zvbb on RVA23 [S29].
 
 Not safe: any particular VLEN; `mf8` with SEW > 8; `vl = VLMAX` when AVL > VLMAX; misaligned access being fast [S28][S43]; U-mode `cycle`/`instret` [S32][S33]; B on RVA20 [S27]; Zicond on RVA22 [S28]; which pairs a given core fuses, and any latency/throughput (no standard; `unverified`, no per-core source consulted).
 
@@ -456,17 +456,17 @@ Not safe: any particular VLEN; `mf8` with SEW > 8; `vl = VLMAX` when AVL > VLMAX
 |---|---|
 | Assume VLEN >= 128; benchmark with vector-length-specific code; dispatch on `vlenb` for generic code | [S21] |
 | Immediate vtype forms only (`vsetvli`/`vsetivli`); `vsetvl` for context restore; one `vsetvli` at the data-path width for several short vectors; implementations may fuse `vset*` with the next vector instruction [S17] | [S21] |
-| Avoid `tu`/`mu` (hardware reads the old destination); copy instead of merging in place | [S21] |
+| Avoid `tu`/`mu` (hardware reads the old destination) | [S21] |
 | Restrict work with `vl`, not masks, when only leading elements matter; `vmerge` instead of unpredictable branches | [S21] |
 | Prefer registers other than `v0` for non-mask values; `.vi/.vx/.vf` over `.vv` under register pressure | [S21] |
 | `vmv.v.i vd,0` to zero, `vmv1r.v` whole-register copy, `vmv.v.v` respects inactive lanes | [S21] |
-| Constants: `lui`+`addi(w)` up to 32 bit; constant pool (`auipc`+`ld`) for general 64 bit (GNU `li` emits up to 8 instructions: `assembler-gas-llvm.md` section 3); `slli`+`srli` (52 on RV64) instead of an `andi` mask that does not fit 12 bits | [S21] |
+| Constants: `lui`+`addi(w)` up to 32 bit; constant pool (`auipc`+`ld`) for general 64 bit (GNU `li` emits up to 8 instructions: `assembler-gas-llvm.md` section 3); `slli`+`srli` by XLEN-k to keep the low k bits, instead of an `andi` mask that does not fit 12 bits (the guide's 12-bit example uses 52 on RV64) | [S21]; `[E]` `andi a0,a0,0xfff`: "illegal operands"; `slli`/`srli` by 52 and by 44 on all-ones give `0xfff`/`0xfffff` |
 | Zero via `x0` operand, `mv` for copies; fold offsets into `imm12(rs)`; canonical `nop`/`c.nop` inside functions, canonical illegal instruction between functions | [S21] |
 | `czero.*` (Zicond) over unpredictable branches (fewer branch-predictor demands, longer critical path), but "examine particular hot instances carefully" | [S21][S23] |
-| Align byte arrays to 8 on RV64 where misaligned is slow; wide accesses win on fast-misaligned cores | [S21] |
+| Align byte arrays to 8 on RV64 where misaligned is slow (`unverified`: no quote; guide host not reachable); wide accesses win on fast-misaligned cores | [S21] |
 | Prefer static rounding mode in the instruction over `frm` writes (most vector ops have none) | [S21] |
 
-Fusion hints in the specs: `lui ra,imm; jalr ra,imm(ra)` and `auipc ra,imm; jalr ra,imm(ra)` (RAS behaviour is chosen to enable fusing them) [S25]; `neg` then `max` for abs, nothing in between [S26]; `vset*` + vector op [S17]; `mulh[s][u]` then `mul` and `div[u]` then `rem[u]` with the same operands [S50]. These are hints, not a normative list; the guide has none (grep "fus" on guide source and live page: nothing, `[E]`). Which pairs a given core fuses is `unverified`.
+Fusion hints in the specs: `lui ra,imm; jalr ra,imm(ra)` and `auipc ra,imm; jalr ra,imm(ra)` (RAS behaviour is chosen to enable fusing them) [S25]; `neg` then `max` for abs, nothing in between [S26]; `vset*` + vector op [S17]; `mulh[s][u] rdh,rs1,rs2` then `mul rdl,rs1,rs2` (same source order, `rdh` not `rs1`/`rs2`) and `div[u] rdq,rs1,rs2` then `rem[u] rdr,rs1,rs2` (`rdq` not `rs1`/`rs2`) [S50]. These are hints, not a normative list; the guide has none (grep "fus" on guide source and live page: nothing, `[E]`). Which pairs a given core fuses is `unverified`.
 
 ## 12. B extension and Zicond wins
 
@@ -532,7 +532,7 @@ fail:
 
 - RVA22 text: "Even though mandated, misaligned loads and stores might execute extremely slowly. Standard software distributions should assume their existence only for correctness, not for performance." [S28]
 - RVA23 mandates no VLEN above the `Zvl128b` implied by V (`grep -i 'zvl\|vlen'` over the profile files finds nothing `[E]`; V's own dependency is [S2]).
-- Runtime detection (`AT_HWCAP`, `riscv_hwprobe` keys and bits, unknown-key behaviour): `linux-userspace.md` section 5. HWCAP cannot distinguish RVV versions [S21]; Linux support for V/Zba/Zbb/Zbs arrived in 6.5, hwprobe in 6.4 [S21][S41].
+- Runtime detection (`AT_HWCAP`, `riscv_hwprobe` keys and bits, unknown-key behaviour): `linux-userspace.md` section 5. HWCAP cannot distinguish RVV versions [S21]; `riscv_hwprobe` first appears in Linux v6.4 (uapi `hwprobe.h` is 404 at v6.3) [S59]; its `IMA_V`/`EXT_ZBA`/`EXT_ZBB`/`EXT_ZBS` bits first appear in v6.5 (absent from the v6.4 header) [S60] `[E]` curl of the tagged raw files.
 
 ## 14. Counters and perf on RISC-V
 

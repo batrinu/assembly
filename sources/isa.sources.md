@@ -277,6 +277,7 @@ QUOTE> branches, insn:jalr[], insn:fence[], and insn:system[] instructions.#
 QUOTE> [#norm:constrained_lrsc_compressed_allowed]#Compressed forms of the aforementioned ext:i[] or ext:e[] instructions in the
 QUOTE> * [#norm:constrained_lrsc_retry_code]#The code to retry a failing insn:lr[]/insn:sc[] sequence can contain backwards jumps
 QUOTE> * [#norm:lrsc_eventuality_region]#The insn:lr[] and insn:sc[] addresses must lie within a memory region with the
+QUOTE> _insn:lr[]/insn:sc[] eventuality_ property.
 QUOTE> * [#norm:lrsc_same_address_and_size]#The insn:sc[] must be to the same effective address and of the same data size
 
 Supports: unconstrained sequences may never succeed; implementations may always fail them
@@ -300,13 +301,14 @@ QUOTE> Bits 31{endash}8 of the csr:fcsr[] are reserved for other standard extens
 QUOTE> preserve the contents of these bits.
 QUOTE> insn:frflags[] and insn:fsflags[] are defined analogously for csr:fflags[].
 
-Supports: rounding-mode encodings; 111 = dyn in rm field, reserved as frm
+Supports: rounding-mode encodings; 111 = dyn in rm field, reserved as frm; software should set rm=RNE on widening conversions
 QUOTE> |000 |RNE |Round to Nearest, ties to Even
 QUOTE> |001 |RTZ |Round towards Zero
 QUOTE> |010 |RDN |Round Down (towards −{inf})
 QUOTE> |011 |RUP |Round Up (towards +{inf})
 QUOTE> |100 |RMM |Round to Nearest, ties to Max Magnitude
 QUOTE> |111 |DYN |In instruction's _rm_ field, selects dynamic rounding mode; In Rounding Mode register, _reserved_.
+QUOTE> RNE (000) but implementations must treat the _rm_ field as usual (in
 QUOTE> rounding mode when executed with a reserved rounding mode is _reserved_, including both static reserved rounding modes (101{endash}110) and dynamic reserved rounding modes (101{endash}111).# [#norm:roundingmode_unaffected_rm_decode]#Some instructions, including widening conversions, have the _rm_ field but are nevertheless mathematically unaffected by the rounding mode; software should set their _rm_ field to
 
 Supports: flags are sticky, no trapping in base ISA; flag names
@@ -985,9 +987,12 @@ QUOTE> insn:rdinstret[] pseudoinstructions read the full 64 bits of the csr:cycl
 
 URL: https://raw.githubusercontent.com/riscv/riscv-isa-manual/main/src/unpriv/zcb.adoc
 
-Supports: Zcb adds c.mul (and other forms) beyond C; each expands to one 32-bit instruction
+Supports: Zcb adds c.mul (and other forms) beyond C; each expands to one 32-bit instruction; c.mul needs M/Zmmul, c.sext.b Zbb, c.zext.w Zba
 QUOTE> The ext:zcb[] extension adds several compressed instructions which, like those
 QUOTE> For example, insn:c.mul[] is only implemented if extlink:m[] or extlink:zmmul[] is
+QUOTE> in the extlink:zca[] extension, expand into a single 32-bit instruction.
+QUOTE> implemented, and insn:c.sext.b[] is only implemented if extlink:zbb[] is
+QUOTE> ext:zba[] is also required.
 
 ## S32
 
@@ -1069,7 +1074,7 @@ URL: https://raw.githubusercontent.com/riscv-non-isa/riscv-elf-psabi-doc/master/
 
 Supports: psABI: the manual's mapping may be used except that seq_cst store needs a trailing fence (or amoswap.rl)
 QUOTE> be used, _except_ that `atomic_store(memory_order_seq_cst)` must have an
-QUOTE> an extra trailing fence for compatibility with the "Hypothetical mappings ..."
+QUOTE> extra trailing fence for compatibility with the "Hypothetical mappings ..."
 QUOTE> |`atomic_store(memory_order_seq_cst)` |`fence rw,w; s{b\|h\|w\|d}; fence rw,rw;` |
 QUOTE> |`atomic_store(memory_order_seq_cst)` |`amoswap.{w\|d}.rl;` |4
 

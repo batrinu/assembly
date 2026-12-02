@@ -2375,3 +2375,16 @@ SiFive PLIC to handle wired interrupts.
 ```
 
 Supports: pflash firmware images must be exactly 32 MiB; the default aia=none selects the SiFive PLIC (aia=aplic/aplic-imsic replace it).
+
+## S58
+URL: https://raw.githubusercontent.com/qemu/qemu/v8.2.2/target/riscv/op_helper.c
+
+Quotes:
+```text
+    if (riscv_cpu_cfg(env)->pmp &&
+        !pmp_get_num_rules(env) && (prev_priv != PRV_M)) {
+        riscv_raise_exception(env, RISCV_EXCP_INST_ACCESS_FAULT, GETPC());
+    }
+```
+
+Supports: in QEMU v8.2.2 `helper_mret`, when the CPU has PMP, no PMP rule is active and MPP is not M, the `mret` itself raises instruction-access-fault (cause 1) while still in M, so mepc = the `mret` (fetched tag v8.2.2, 2026-12-02).

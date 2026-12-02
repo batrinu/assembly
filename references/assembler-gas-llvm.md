@@ -2,7 +2,7 @@
 
 Markers: `[S#]` = quoted in `sources/asm.sources.md`; `[E]` = proven with the toolchain here (command or adjacent example shows it); `unverified` = neither.
 
-Local assembler: **GNU as 2.42**, default `-march` rv64g (no C), relaxation on [E]. The online GNU manual pages track master and are newer than 2.42: where they differ, the 2.42 behaviour is shown with its evidence. No clang/llvm-mc here: LLVM statements come from LLVM source at commit 97f7027 (not run), except `tail sym, rt`, run on an llvm-mc 18.1.3 unpacked from Ubuntu debs (`tools-and-resources.md`); LLVM main and 18 can differ.
+Local assembler: **GNU as 2.42**, default `-march` rv64g (no C), relaxation on [E] (bare `as`; the gcc driver passes other defaults, section 12). The online GNU manual pages track master and are newer than 2.42: where they differ, the 2.42 behaviour is shown with its evidence. Also installed: clang/llvm-mc 18.1.3 (Ubuntu) and riscv64-linux-gnu-gcc 13.3.0 [E] (`llvm-mc-18 --version`, `riscv64-linux-gnu-gcc --version`). LLVM statements marked `[S22]`..`[S29]` come from LLVM main source at commit 97f7027; where llvm-mc 18.1.3 was run and behaves differently, this is noted. LLVM main and 18 can differ.
 
 Sections: 1 Syntax basics; 2 Pseudo-instruction table; 3 `li` expansions; 4 Addresses (`la`/`lla`/`lga`, PIC, `call`/`tail`/`jump`); 5 CSR and FP-CSR pseudos; 6 Directives; 7 Relocation operators; 8 `-march`/`-mabi`/CLI; 9 GNU as vs LLVM; 10 Error messages decoder; 11 Pitfalls; 12 `.s` vs `.S`: C preprocessing.
 
@@ -17,7 +17,7 @@ Disassembly used throughout: `riscv64-linux-gnu-objdump -dr -M no-aliases x.o` (
 | Numeric local labels | `N:` define; `Nb` nearest previous, `Nf` next. Reusable. Internal names look like `.L1^B1` in objdump [S11][E] |
 | Registers | `x0..x31`, ABI names (`zero ra sp gp tp t0-t6 s0/fp s1 a0-a7 s2-s11`; roles: `abi-calling-convention.md` section 1), `f0..f31`/`ft* fs* fa*` [S1] |
 | 12-bit signed immediates | accept `[-2048, 2047]`; negatives may also be written `0xfffffffffffff800..0xffffffffffffffff` (RV32 also `0xfffff800..0xffffffff`) [S1]. On RV64 `addi a0,a0,2048`, `-2049` and `0xfffff800` are `illegal operands`; on RV32 `0xfffff800` assembles [E] |
-| `lui` immediate | `[0, 0xfffff]` [S1]; `lui a0,-1` and `lui a0,0x100000` fail with `lui expression not in range 0..1048575` [E][S17] |
+| `lui` immediate | `[0, 0xfffff]` [S1]; `lui a0,-1` and `lui a0,0x100000` fail with `lui expression not in range 0..1048575` [E][S17]; `lui a0,0x100000` also prints `value of 0000000100000000 too large for field of 4 bytes` [E] |
 | ALU reg-imm aliases | `add/and/or/xor/slt/sltu/sll/srl/sra/addw/sllw...` with an immediate third operand assemble as the `...i` form (`add a0,a1,5` = `addi`); `sub a0,a1,5` is illegal [E][S18]. LLVM has the same aliases [S23] |
 | FP rounding mode | extra last operand, **lowercase** only: `rne rtz rdn rup rmm dyn`; default `dyn` [S1]. `fcvt.w.s a0,fa0,RTZ` is `illegal operands` [E] |
 | FP literals | the manual says C-style decimal or hex-float [S1]. 2.42: hex-float is accepted as a `fli.*` operand (`fli.s fa0,0x1p-4`) but **not** by `.float/.double`: `.float 0x1p-4` = `junk at end of line, first unrecognized character is 'p'`; decimal (`.float 3.14159`) works [E][S7] |
@@ -70,7 +70,7 @@ Rows from the asm-manual table [S1]. Every row was also assembled with 2.42 (`-m
 | `la/lla/lga`, `lb..ld`, `sb..sd`, `fl*/fs*` | `auipc` + op with `%pcrel_*` | section 4 |
 | CSR pseudos | `csrrs/csrrw/csrrc[i]` with `x0` | section 5 |
 
-With C/Zca enabled the assembler compresses whenever possible (`mv`→`c.mv`, `ret`→`c.jr ra`, `li a0,5`→`c.li`, `li a0,0x12000`→`c.lui`) [S15][E]. Compression is suppressed by `.option norvc` or `.option arch,-c` (the next `mv` stays 4 bytes) [E].
+With C/Zca enabled the assembler compresses whenever possible (`mv`→`c.mv`, `ret`→`c.jr ra`, `li a0,5`→`c.li`, `li a0,0x12000`→`c.lui`) [S15][E]. Compression is suppressed by `.option norvc` (C and all Zc*; the next `mv` stays 4 bytes, also with `-march=rv64g_zca`) [E]. `.option arch,-c` works only when C is the only source of Zca: with `-march=rv64gc` the next `mv` stays 4 bytes, with `rv64g_zca` or `rv64gc_zcb` it is still `c.mv` [E].
 
 ## 3. `li` expansions
 
@@ -104,10 +104,10 @@ Empirical (`riscv64-linux-gnu-as -march=rv64g`, then `objdump -d -M no-aliases`)
 
 RV32 (`-march=rv32g -mabi=ilp32`): `0xdeadbeef` = `lui a0,0xdeadc` ; `addi a0,a0,-273` (matches the asm-manual example [S1]); `-1` and `0xffffffff` = `addi a0,zero,-1`; `0x80000000` = `lui a0,0x80000` [E].
 
-- GNU 2.42 ignores Zba/Zbs/Zbb when choosing a sequence: `-march=rv64gc_zba_zbb_zbs` gave the same sequences (only `slli`→`c.slli` compression) [E].
+- GNU 2.42 ignores Zba/Zbs/Zbb when choosing a sequence: `-march=rv64gc_zba_zbb_zbs` gave the same sequences apart from RVC compression (`slli`→`c.slli`, `addi`→`c.addi` where it fits; `li a0,0xffffffff` = `addiw a0,zero,1` ; `c.slli a0,0x20` ; `c.addi a0,-1`) [E].
 - **RV32 silent truncation (2.42):** `li a0, 0x100000000` with `-march=rv32g` assembles with rc=0 to a lone `lui a0,0x0` [E]. RV64 rejects values beyond 64 bits with `unsupported large constant` [E]. LLVM rejects on RV32 with `immediate must be an integer in the range [-2147483648, 4294967295]` [S22].
 - `li rd, symbol` is `illegal operands`; use `la`/`lla` (address) or `lui`+`%hi`. `li a0, %lo(sym)` assembles as `addi a0,zero,0` + `R_RISCV_LO12_I` [E]. Constant expressions of `.equ` symbols work (`li a0, N*2+1`) [E].
-- **LLVM differs:** `li` is expanded by `RISCVMatInt::generateMCInstSeq` [S22] which is feature-aware: it uses `BSETI` for a lone power-of-two bit with Zbs, `SH*ADD`/`SLLI.UW`/`ADD.UW` tricks with Zba, and so can emit different sequences than GNU for the same constant [S25]. Do not compare listings across the two assemblers byte-for-byte.
+- **LLVM differs:** `li` is expanded by `RISCVMatInt::generateMCInstSeq` [S22] which is feature-aware: it uses `BSETI` for a lone power-of-two bit with Zbs, `SH*ADD`/`SLLI.UW`/`ADD.UW` tricks with Zba, [S25]. It also differs from GNU with no Zb* at all: llvm-mc 18.1.3 `-triple=riscv64` gives `li a0,0xffffffff` = `addi a0,zero,-1` ; `srli a0,a0,32` (GNU: 3 insns) and `li a0,0xdeadbeef` = `lui a0,228023` ; `slli a0,a0,2` ; `addi a0,a0,-273` (GNU: 4 insns); with `-mattr=+zbs`, `li a0,0x8000000000000000` = `bseti a0,zero,63` [E]. Do not compare listings across the two assemblers byte-for-byte.
 
 ```asm
 # check: run exit=0 march=rv64g
@@ -171,7 +171,7 @@ out:    li      a7, 93
 ### Calls
 
 - `call sym` / `call sym@plt` both give `auipc ra,0` + `jalr ra,0(ra)` with `R_RISCV_CALL_PLT` and (relax on) `R_RISCV_RELAX` in 2.42 [E]. The psABI says `R_RISCV_CALL` is deprecated and the two are interchangeable; relaxation turns the pair into `jal` within ±1 MiB [S16]. LLVM also emits `R_RISCV_CALL_PLT` [S27].
-- **GNU widens conditional branches itself.** `beq a0,a1,far` with `far` out of range (also with `-mno-relax`) or undefined became `bne a0,a1,8` + `jal zero,far` (`R_RISCV_JAL`) [E][S1]. So `relocation truncated to fit: R_RISCV_BRANCH` is rare in GNU output; the failing reloc is `R_RISCV_JAL` (±1 MiB) [E]. LLVM at 97f7027 (source only, not run) does the same via `PseudoLongB*` (and `c.beqz/c.bnez`->`beq/bne`, `c.j/c.jal`->`jal`) [S24][S29]; `jal` is relaxable only with Xqcilb, so a `jal` beyond ±1 MiB is `fixup value out of range` (source reading, unverified by running). Older LLVM releases: unverified.
+- **GNU widens conditional branches itself.** `beq a0,a1,far` with `far` out of range (also with `-mno-relax`) or undefined became `bne a0,a1,8` + `jal zero,far` (`R_RISCV_JAL`) [E][S1]. So `relocation truncated to fit: R_RISCV_BRANCH` is rare in GNU output; the failing reloc is `R_RISCV_JAL` (±1 MiB) [E]. LLVM at 97f7027 does the same via `PseudoLongB*` (and `c.beqz/c.bnez`->`beq/bne`, `c.j/c.jal`->`jal`) [S24][S29]; `jal` is relaxable only with Xqcilb [S24]. llvm-mc 18.1.3 [E]: `beq a0,a1,far` with `far` 8 KiB away became `bne a0,a1,8` ; `jal zero,far`; an undefined target gave `bne` + `jal` with `R_RISCV_JAL`; `j far` 2 MiB away = `error: fixup value out of range`.
 
 ```asm
 # check: run exit=0 stdout="hello\n"
@@ -251,7 +251,7 @@ out:    li      a7, 93
 | `pic` / `nopic` | changes `la` expansion | put at top of file [S3] |
 | `relax` / `norelax` | emit / suppress `R_RISCV_RELAX` + `R_RISCV_ALIGN` | after `.option relax` they are emitted even if the linker cannot relax [S1]. Idiom: `push; norelax; ...; pop` |
 | `csr-check` / `no-csr-check` | CSR validation (section 5) | [S3] |
-| `exact` / `noexact` | no assembler compression/branch relaxation and implies `norelax` | **not in 2.42**: `Warning: unrecognized .option directive: exact` and nothing changes (any unknown `.option` is only a warning, LLVM too) [E][S17][S22]. LLVM implements `exact` [S22] |
+| `exact` / `noexact` | no assembler compression/branch relaxation and implies `norelax` | **not in 2.42**: `Warning: unrecognized .option directive: exact` and nothing changes (any unknown `.option` is only a warning, LLVM too) [E][S17][S22]. LLVM main implements `exact` [S22]; llvm-mc 18.1.3 does not: `warning: unknown option, expected 'push', 'pop', 'rvc', 'norvc', 'arch', 'relax' or 'norelax'` [E] |
 
 - EF_RISCV_RVC: manual says `.option arch,+c` "won't set EF_RISCV_RVC" [S1]. **2.42 does set it** (`-march=rv64g` + `.option arch,+c`: `Flags: 0x5, RVC` vs `0x4`; `.option rvc` too) [E][S17]. `Tag_RISCV_arch` is unchanged only if `.option pop` closes the change; unbalanced, it shows `..._c2p0_...` [E].
 - GP init must not be relaxed (`push; norelax; la gp, __global_pointer$; pop` [S1][S3], used in the example below); why: `abi-calling-convention.md` section 9 "Linker relaxation and gp".
@@ -338,7 +338,7 @@ go:     la      t0, a16
 - `.type sym, @function`, `.size sym, .-sym`, `.globl`, `.local`, `.comm`, `.equ`, `.string/.asciz`, `.zero n` [S1]. LLVM accepts `.half/.hword`→`.2byte`, `.word`→`.4byte`, `.dword`→`.8byte` aliases [S22].
 - Data: `.byte .2byte/.half/.short .4byte/.word/.long .8byte/.dword/.quad .float .double .dtprelword .dtpreldword .sleb128 .uleb128 .variant_cc` [S1]. `.uleb128/.sleb128` take only constant expressions (symbol differences allowed for `.uleb128`) [S3]; 2.42: `.sleb128 b-a` = `non-constant .sleb128 is not supported` plus an internal error, `.uleb128 b-a` assembles [E]. `.bfloat16` is in the master doc [S3] but `unknown pseudo-op` on 2.42 [E].
 - `.macro name a, b=default, c:req, rest:vararg` ... `.endm`; use `\a`; invoke by position or `key=value`; `.purgem` to redefine (a second `.macro m` without it = `Macro 'm' was already defined`) [S14][E]; a missing `:req` argument = `Missing value for required parameter 'c' of macro 'm'` [E]. Example in the `.insn` block above.
-- `.attribute tag, value` with `tag` name or number; names `Tag_RISCV_{arch,stack_align,unaligned_access,priv_spec,priv_spec_minor,priv_spec_revision}`, prefix may be dropped [S1][S3]. `.attribute arch, "rv64i2p1_m2p0_c2p0"` overrides the recorded arch string [E]; `-mno-arch-attr` suppresses the default attribute section [S2][E].
+- `.attribute tag, value` with `tag` name or number; names `Tag_RISCV_{arch,stack_align,unaligned_access,priv_spec,priv_spec_minor,priv_spec_revision}`, prefix may be dropped [S1][S3]. `.attribute arch, "rv64i2p1_m2p0_c2p0"` overrides the recorded arch string (2.42 still adds implied extensions: readelf shows `rv64i2p1_m2p0_c2p0_zmmul1p0`) [E]; `-mno-arch-attr` suppresses the default attribute section [S2][E].
 
 ### `.insn` [S1][S3][S5]
 
@@ -351,7 +351,7 @@ go:     la      t0, a16
 | raw | `.insn 0xc58533` or `.insn 4, 0xc58533` | `add a0,a1,a2`; length mismatch: `.insn 2, 0xc58533` = `value conflicts with instruction length` |
 | compressed | `.insn cr 2, 9, a0, a1` ; `.insn ci 1, 0, a0, 5` | `c.add` / `c.addi` |
 
-Field order: group by opcode, function, register, immediate fields, each listed LSB to MSB (`opcode7, funct3, funct7, rd, rs1, rs2`) [S1]. Format letters `r r4 i s sb/b u uj/j cr ci ciw css cl cs ca cb cj`, opcode names `OP OP_IMM LOAD STORE BRANCH JAL CUSTOM_0..3 MADD ...` [S5]. Prefer `.insn` over `.word` in text: `.word` is shown as data because of mapping symbols [S3]. LLVM also takes `.insn [length,] value` [S22].
+Field order: group by opcode, function, register, immediate fields, each listed LSB to MSB (`opcode7, funct3, funct7, rd, rs1, rs2`) [S1]. Format letters `r r4 i s sb/b u uj/j cr ci ciw css cl cs ca cb cj`, opcode names `OP OP_IMM LOAD STORE BRANCH JAL CUSTOM_0..3 MADD ...` [S5]. Prefer `.insn` over `.word` in text: `.word` is shown as data because of mapping symbols [S3]. LLVM main also takes `.insn [length,] value` [S22]; llvm-mc 18.1.3 rejects both `.insn 4, 0xc58533` and `.insn 0xc58533` with `expected instruction format` [E].
 
 ```asm
 # check: run exit=0
@@ -397,7 +397,7 @@ CFI (`.cfi_startproc`/`.cfi_endproc`, `.cfi_def_cfa_offset`, `.cfi_offset`, ...)
 | `%tls_ie_pcrel_hi(sym)` | `R_RISCV_TLS_GOT_HI20` | `auipc` | `%pcrel_lo`; pseudo `la.tls.ie` |
 | `%tls_gd_pcrel_hi(sym)` | `R_RISCV_TLS_GD_HI20` | `auipc` | `%pcrel_lo`; pseudo `la.tls.gd` |
 
-HI/LO rounding: `%hi(C)` already compensates for the sign of `%lo(C)`: `lui a0,%hi(0x40003800)` = `lui a0,0x40004`, `addi a0,a0,%lo(...)` = `addi a0,a0,-2048` [E]. psABI: `R_RISCV_HI20` = `S + A` (the `+0x800` rounding is what lets `%lo` sign-extend); the `(S - P + 0x800) >> 12` form belongs to the `%pcrel_hi`/`%pcrel_lo` pair [S16]. Listing, 2.42, `-mno-relax` [E]:
+HI/LO rounding: `%hi(C)` already compensates for the sign of `%lo(C)`: `lui a0,%hi(0x40003800)` = `lui a0,0x40004`, `addi a0,a0,%lo(...)` = `addi a0,a0,-2048` [E]. psABI: absolute pair `HI20` = `(symbol_address + 0x800) >> 12`, `LO12` = `symbol_address` (the `+0x800` rounding is what lets `%lo` sign-extend); the PC-relative pair uses `(symbol_address - hi20_reloc_offset + 0x800) >> 12` [S16]. Listing, 2.42, `-mno-relax` [E]:
 
 ```text
 lui a1,%hi(sym+8) ; ld a1,%lo(sym+8)(a1)       R_RISCV_HI20 sym+0x8 ; R_RISCV_LO12_I sym+0x8     (sd ...%lo(sym)(a2): LO12_S)
@@ -415,7 +415,7 @@ lui a6,%tprel_hi(tv) ; add a6,a6,tp,%tprel_add(tv) ; lw a7,%tprel_lo(tv)(a6)   T
 | `-misa-spec=` | default versions when `-march` omits them | `-misa-spec=2.2` (default): `g` = `i2p0_m2p0_a2p0_f2p0_d2p0_zmmul1p0` (no zicsr/zifencei listed); `-misa-spec=20191213`: `i2p1_m2p0_a2p1_f2p2_d2p2_zicsr2p0_zifencei2p0_zmmul1p0` [E]; accepted values 2.2, 20190608, 20191213 [E] |
 | `-mabi=` | `ilp32 ilp32f ilp32d ilp32e lp64 lp64f lp64d lp64e (lp64q/ilp32q with Q)` | sets ELF float-ABI flag [E] |
 | `-mrelax` / `-mno-relax` | linker-relaxation relocs; default on | `R_RISCV_RELAX` appears only with relax on [E] |
-| `-fpic` / `-fPIC` / `-fno-pic` | `la` expansion (section 4) | default no-pic |
+| `-fpic` / `-fPIC` / `-fno-pic` | `la` expansion (section 4) | default no-pic for bare `as`; the Ubuntu gcc driver passes `-fpic` (section 12) [E] |
 | `-march-attr` / `-mno-arch-attr` | emit/suppress default `.riscv.attributes` | |
 | `-mcsr-check` / `-mno-csr-check` | validate CSRs vs ISA, read-only writes | default off [E] |
 
@@ -428,26 +428,26 @@ lui a6,%tprel_hi(tv) ; add a6,a6,tp,%tprel_add(tv) ; lw a7,%tprel_lo(tv)(a6)   T
 GNU 2.42 on this machine [E][S28]:
 
 ```text
-rv64gc / rv64gc_zba / rv64gczba (no underscore) ok      RV64GC -> "ISA string cannot contain uppercase letters"
-rv64 -> "first ISA extension must be e, i or g"          rv64g_zzz -> "unknown prefixed ISA extension zzz"
-rv64gcb -> "cannot find default versions of the ISA extension b" (use _zba_zbb_zbs)   rv64i_xfoo -> "x ISA extension xfoo must be set with the versions"
-rva22u64 / rvi20u64 -> "ISA string must begin with rv32 or rv64"   (profiles not accepted by 2.42; the master doc lists them [S2])
+rv64gc / rv64gc_zba / rv64gczba (no underscore) ok      RV64GC -> "RV64GC: ISA string cannot contain uppercase letters"
+rv64 -> "rv64: first ISA extension must be `e', `i' or `g'"          rv64g_zzz -> "rv64g_zzz: unknown prefixed ISA extension `zzz'"
+rv64gcb -> "cannot find default versions of the ISA extension `b'" (use _zba_zbb_zbs)   rv64i_xfoo -> "x ISA extension `xfoo' must be set with the versions"
+rva22u64 / rvi20u64 -> "rva22u64: ISA string must begin with rv32 or rv64"   (profiles not accepted by 2.42; the master doc lists them [S2])
 rv64gcv -> v implies zve32f zve32x zve64d zve64f zve64x zvl32b zvl64b zvl128b (and f d)
 ```
 
-`-mabi` constraints (2.42) [E]: `-march=rv64g -mabi=ilp32` = `32-bit ABI not yet supported on 64-bit ISA`; `-march=rv64i -mabi=lp64d` = `ilp32d/lp64d ABI can't be used when d extension isn't supported`; `-march=rv64g -mabi=lp64` = ELF flags `0x0` (soft), `lp64f` = `0x2`, `lp64d` = `0x4`. Mixed soft/hard objects fail at link time: `can't link double-float modules with soft-float modules`, or `can't link soft-float modules with double-float modules` with the objects in the other order (the message names the later object's ABI first) [E]. psABI ABI names and register conventions: [S15]. The `-march` default for the local build is rv64g, not rv64gc [E].
+`-mabi` constraints (2.42) [E]: `-march=rv64g -mabi=ilp32` = `32-bit ABI not yet supported on 64-bit ISA`; `-march=rv64i -mabi=lp64d` = `ilp32d/lp64d ABI can't be used when d extension isn't supported`; `-march=rv64g -mabi=lp64` = ELF flags `0x0` (soft), `lp64f` = `0x2`, `lp64d` = `0x4`. Mixed soft/hard objects fail at link time: `can't link double-float modules with soft-float modules`, or `can't link soft-float modules with double-float modules` with the objects in the other order (the message names the later object's ABI first) [E]. psABI ABI names and register conventions: [S15]. The `-march` default for the local build of bare `as` is rv64g, not rv64gc [E]; `riscv64-linux-gnu-gcc -c` passes `-march=rv64imafdc_zicsr_zifencei -mabi=lp64d -misa-spec=20191213 -fpic` to `as` (`gcc -v`) [E].
 
 ## 9. GNU as vs LLVM integrated assembler
 
-| Topic | GNU as 2.42 [E] | LLVM (main, source only) |
+| Topic | GNU as 2.42 [E] | LLVM (main source; 18.1.3 where marked [E]) |
 |---|---|---|
-| `li` expansion | `load_const`: `lui/addiw/slli/addi`, no Zb* use [S17] | `RISCVMatInt`, feature-aware (Zbs `BSETI`, Zba, ...) [S25] |
+| `li` expansion | `load_const`: `lui/addiw/slli/addi`, no Zb* use [S17] | `RISCVMatInt`, feature-aware (Zbs `BSETI`, Zba, ...) [S25]; differs from GNU even without Zb* (section 3) [E] |
 | CSR names | any *known* name or 0..4095 accepted whatever the ISA (`unknown CSR` otherwise); `-mcsr-check` optional [E] | named CSRs not gated on extensions [S21]; unknown names rejected [S22] |
 | Zicsr/Zifencei/Zicntr/Zihpm | not gated under the default `-misa-spec=2.2`: `csrr`, `fence.i`, `rdcycle` assemble with `-march=rv64i`; with `-misa-spec=20191213` `csrr`/`fence.i` need `zicsr`/`zifencei` (`rdcycle` still assembles) [E] | not gated: "Unconditionally allowing instructions from zifencei, zicsr, zicntr, and zihpm" [S21] |
-| `-march` ordering/case | lowercase only, order free | order of z/s/x not enforced [S21]; profiles supported [S21] |
-| diagnostics | `illegal operands \`insn\``, `unrecognized opcode \`x\`, extension \`m\` or \`zmmul\` required` | `invalid operand for instruction`, `immediate must be an integer in the range [-2048, 2047]`, `instruction requires the following:`, `unrecognized instruction mnemonic` [S22] |
+| `-march` ordering/case | lowercase only, order free | order of z/s/x not enforced [S21]; profiles supported [S21] (not in clang 18.1.3: `-march=rva22u64` = `invalid arch name 'rva22u64', string must begin with rv32{i,e,g} or rv64{i,e,g}` [E]) |
+| diagnostics | `illegal operands \`insn\``, `unrecognized opcode \`x\`, extension \`m\` or \`zmmul\` required` | `invalid operand for instruction`, `instruction requires the following:`, `unrecognized instruction mnemonic` [S22]; 12-bit immediate out of range (`addi`/`andi`/`slti`/`addiw` 2048, `lw`/`sw` 4096): `operand must be a symbol with %lo/%pcrel_lo/%tprel_lo modifier or an integer in the range [-2048, 2047]` (llvm-mc 18.1.3 [E]) |
 
-Other differences are in context: `tail sym, rt` (section 2), RV32 `li` range and `PseudoLongB*` branch widening (sections 3, 4), `la` PIC choice (section 4), `.option exact` (section 6). Same in both: `.align n` = `2^n` [S26], `call` emits `R_RISCV_CALL_PLT` [S27], comment char `#` [S26], the ALU reg-imm aliases [S23], `.insn [length,] value` [S22], `.attribute`, `.option push/pop/rvc/norvc/relax/norelax/pic/nopic/arch`; unknown `.option` is a warning in both [E][S22]; LLVM experimental extensions need `-menable-experimental-extensions` and an `experimental-` prefix in llvm-mc [S21].
+Other differences are in context: `tail sym, rt` (section 2), RV32 `li` range and `PseudoLongB*` branch widening (sections 3, 4), `la` PIC choice (section 4), `.option exact` (section 6). Same in both: `.align n` = `2^n` [S26], `call` emits `R_RISCV_CALL_PLT` [S27], comment char `#` [S26], the ALU reg-imm aliases [S23], `.insn [length,] value` (LLVM main [S22]; not llvm-mc 18.1.3 [E]), `.attribute`, `.option push/pop/rvc/norvc/relax/norelax/pic/nopic/arch`; unknown `.option` is a warning in both [E][S22]; LLVM experimental extensions need `-menable-experimental-extensions` and an `experimental-` prefix in llvm-mc [S21].
 
 ## 10. Error messages decoder
 
@@ -475,13 +475,13 @@ Checklist; the section named has the proof.
 3. `%pcrel_lo(sym)` is wrong, `%pcrel_lo(label_on_auipc)` is right (section 7).
 4. 2.42 deviates from the master manual: `.option arch,+c` sets `EF_RISCV_RVC`; `.option exact` is a warning-only no-op (use `norvc` + `norelax`); `pause` needs `zihintpause`; `tail f, rt` is rejected (sections 2, 6).
 5. RV32 `li` of a 33+ bit constant truncates silently in GNU (section 3). An out-of-range conditional branch is widened to `inverted-branch + jal`, which fails past ±1 MiB with `R_RISCV_JAL` (section 4).
-6. `-march` is lowercase only; bare `b` and profile names fail on 2.42; with no `-march` you get rv64g, so `c.addi` fails with `extension c or zca required` (section 8).
+6. `-march` is lowercase only; bare `b` and profile names fail on 2.42; with bare `as` and no `-march` you get rv64g, so `c.addi` fails with ``extension `c' or `zca' required`` (section 8); the gcc driver passes rv64gc (section 12).
 7. Data in `.text` can misalign later instructions with no diagnostic (section 1); `-M no-aliases` is needed to see which instructions were compressed (disassembly note at the top).
 8. `#define`/`#include` in a `.s` file are silently comments; preprocess a `.S` first (section 12).
 
 ## 12. `.s` vs `.S`: C preprocessing
 
-GNU `as` does not run the C preprocessor [S30]: no `#define`, `#include`, `#if`, no function-like macros. Its own `#` is a line comment [S17][S31], so a `#define` line is silently ignored, as is `#if 0 ... #endif` (the body is assembled). Exception: a `#` line whose first token is a number is a logical line/file marker, not a comment [S31] (`# 100 "fake.s"` then a bad line reports `fake.s:100` [E]; the manual calls the feature deprecated [S31]). The `.S` suffix means "must be preprocessed" to the compiler driver (`.s` = plain assembler) [S32]; the gcc driver preprocesses a `.S` before `as` [S30]. Standalone, with no riscv gcc here, do it by hand with the host cpp (`-x assembler-with-cpp` is a language name `-x` accepts [S32]; host `gcc -v -E x.S` and `gcc -v -E -x assembler-with-cpp x.S` run the same `cc1 -E -lang-asm` [E]):
+GNU `as` does not run the C preprocessor [S30]: no `#define`, `#include`, `#if`, no function-like macros. Its own `#` is a line comment [S17][S31], so a `#define` line is silently ignored, as is `#if 0 ... #endif` (the body is assembled). Exception: a `#` line whose first token is a number is a logical line/file marker, not a comment [S31] (`# 100 "fake.s"` then a bad line reports `fake.s:100` [E]; the manual calls the feature deprecated [S31]). The `.S` suffix means "must be preprocessed" to the compiler driver (`.s` = plain assembler) [S32]; the gcc driver preprocesses a `.S` before `as` [S30]. Without the gcc driver, do it by hand with a cpp (host cpp below; `riscv64-linux-gnu-cpp -P -x assembler-with-cpp` gives the same output for a `#define` test [E]) (`-x assembler-with-cpp` is a language name `-x` accepts [S32]; host `gcc -v -E x.S` and `gcc -v -E -x assembler-with-cpp x.S` run the same `cc1 -E -lang-asm` [E]):
 
 ```asm
 # check: run exit=3
@@ -518,7 +518,7 @@ $ riscv64-linux-gnu-as hello.s -o hello.o && riscv64-linux-gnu-ld hello.o -o hel
 exit=7
 ```
 
-`gcc -E -P -x assembler-with-cpp file.S > file.s` is equivalent (`-P` = no linemarkers [S33]; checked with host gcc [E]); `riscv64-linux-gnu-gcc -c file.S` does both steps (unverified: not installed). `-DNAME=val` works as for C [E]. Without `-P` cpp emits linemarkers `# 1 "file.S"` [S34] that `as` reads as logical line/file numbers [S31], so errors point at the `.S` line (`e.S:3: Error: unrecognized opcode`), with `-P` at the `.s` line [E].
+`gcc -E -P -x assembler-with-cpp file.S > file.s` is equivalent (`-P` = no linemarkers [S33]; checked with host gcc [E]); `riscv64-linux-gnu-gcc -c file.S` does both steps (13.3.0; `-nostdlib -static` on the example above gives exit=7 under qemu) [E]. Through this Ubuntu gcc driver `as` gets `-fpic` and rv64gc: `la a0,loc` on a local symbol becomes a GOT load (`R_RISCV_GOT_HI20`) and `mv` becomes `c.mv`, while bare `as` gives `R_RISCV_PCREL_HI20` and a 4-byte `addi` [E]; use `lla`, or pass `-fno-pic -march=rv64g` (gives the bare-`as` output) [E]. `-DNAME=val` works as for C [E]. Without `-P` cpp emits linemarkers `# 1 "file.S"` [S34] that `as` reads as logical line/file numbers [S31], so errors point at the `.S` line (`e.S:3: Error: unrecognized opcode`), with `-P` at the `.s` line [E].
 
 `__ASSEMBLER__` is "defined with value 1 when preprocessing assembly language" [S35] (`cpp -x assembler-with-cpp -dM` prints `#define __ASSEMBLER__ 1` [E]): guard C declarations in a header shared with asm with `#ifndef __ASSEMBLER__`.
 
@@ -529,5 +529,5 @@ Pitfalls (host cpp 13.3.0 [E]; the cpp manual says cpp works on assembly "with c
 | `#` comments | a comment line that starts like a directive is one: `# include the table` = `#include expects "FILENAME"`, `# if this fails` = `missing binary operator`; `# loop over the table` and `# don't clobber` pass through untouched. Write `/* */` comments: cpp strips them, `as` also accepts them [S31][S36] |
 | `//` comments | cpp strips `// c` in this mode, but `as` does not: in a `.s`, `li a1, 5 // c` = `illegal operands` (division). `//` works only in `.S` |
 | multi-instruction macros | a cpp macro is one line: join with `;` (RISC-V statement separator [S17]): `#define PUSH(r) addi sp, sp, -16; sd r, 0(sp)` expands to `addi sp, sp, -16; sd ra, 0(sp)`. `.macro` (section 6, `\arg`, newlines) needs no cpp and passes through cpp unchanged [E] |
-| predefined macros | host cpp defines `linux` and `unix` as 1 (`la a0, linux` becomes `la a0, 1`); `-undef` removes system macros but keeps `__ASSEMBLER__` [S37][S38]. Host cpp is x86: `__riscv`/`__riscv_xlen` are not defined; only a riscv cpp defines them (unverified here) |
+| predefined macros | host cpp defines `linux` and `unix` as 1 (`la a0, linux` becomes `la a0, 1`); `-undef` removes system macros but keeps `__ASSEMBLER__` [S37][S38]. Host cpp is x86: `__riscv`/`__riscv_xlen` are not defined; `riscv64-linux-gnu-cpp -x assembler-with-cpp -dM` defines `__riscv 1` and `__riscv_xlen 64` [E] |
 | suffix | `as x.S` never preprocesses (it ignores the suffix); `gcc -E x.s` prints nothing ("Input files that don’t require preprocessing are ignored" [S32]), so add `-x assembler-with-cpp` for a `.s` name [E] |

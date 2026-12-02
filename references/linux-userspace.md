@@ -30,7 +30,7 @@ State across `ecall`:
 | `a0` | overwritten with the result (`regs->a0 = fn(regs)`); it is also argument 1, so copy it first (the kernel keeps `orig_a0` for itself) | [S2] [S3] |
 | `a1..a7`, `t0..t6`, `s0..s11`, `ra`, `sp`, `gp`, `tp` | preserved: `ret_from_exception` reloads x1, x3, x4, x5, x6..x31 and x2 from `pt_regs`; the handler writes only `a0`; glibc's inline asm declares only an `a0` output + `"memory"` clobber | [S5] [S64] [S3] [S6] |
 | FP `f0..f31` | glibc declares no FP clobber, so preserved | [S6] |
-| Vector `v0..v31`, `vl`, `vtype`, `vxrm`, `vxsat` | **clobbered**: the kernel discards vstate on every ecall (glibc lists them as clobbers when built with V). Master's discard writes -1 into `v0..v31` and sets `vtype` to `1UL << (BITS_PER_LONG - 1)`, i.e. `vill`: dependent vector instructions raise illegal-instruction until the next `vsetvli`. qemu-user does not model this: `vtype.vill` read 0 after a `write` ecall [E], so a missing `vsetvli` passes under qemu and fails on Linux | [S2] [S6] [S7] [S52] [S53] |
+| Vector `v0..v31`, `vl`, `vtype`, `vxrm`, `vxsat` | **clobbered** by the ABI (vector.rst; glibc lists them as clobbers when built with V). When the task's V state is active, master's discard writes -1 into `v0..v31` and sets `vtype` to `1UL << (BITS_PER_LONG - 1)`, i.e. `vill`: dependent vector instructions raise illegal-instruction until the next `vsetvli`. That code does not reset `vxrm`/`vxsat`; treat them as clobbered anyway. qemu-user does not model this: `vtype.vill` read 0 after a `write` ecall [E], so a missing `vsetvli` passes under qemu and fails on Linux | [S2] [S6] [S7] [S52] [S53] |
 
 - Use `bgeu` against `-4095` for calls that can return pointers (`mmap`, `brk`); `bltz` is enough for fd/length results (`MAX_ERRNO = 4095`). [S4]
 - `write` may be short and `-EINTR` is possible: loop (4.5). [S37]
@@ -40,7 +40,7 @@ State across `ecall`:
 ## 2. Syscall numbers
 
 - RISC-V uses the "generic" table, not x86's: "no duplication of functionality should be added, e.g. we don't use lseek when llseek is present. New architectures should use this file and implement the less feature-full calls in user space." [S8] [S9]
-- Master generates riscv's `asm/unistd_64.h` from `scripts/syscall.tbl` (ABIs `common,64` plus `riscv rlimit memfd_secret`) [S10] [S11] [S12]; `asm-generic/unistd.h` has the same numbers [S8] (scripted compare: all 327 riscv64 rows agree except the two riscv-only ones [E]).
+- Master generates riscv's `asm/unistd_64.h` from `scripts/syscall.tbl` (ABIs `common,64` plus `riscv rlimit memfd_secret`) [S10] [S11] [S12]; `asm-generic/unistd.h` has the same numbers [S8] (scripted compare on master fetched 2026-12-02: all 329 riscv64 rows agree, `newfstatat` being `__NR3264_fstatat`, except the two riscv-only ones; master keeps adding rows [E]).
 - riscv-only: `258 riscv_hwprobe`, `259 riscv_flush_icache` [S9]; headers define them as `__NR_arch_specific_syscall (244) + 14 / + 15` [S8] = 258 / 259 [E] (noble `linux-libc-dev-riscv64-cross` 6.8). Cross-sysroot headers: `/usr/riscv64-linux-gnu/include/asm/unistd.h` [E].
 
 | nr | name | args (a0..) | nr | name | args |
@@ -431,7 +431,7 @@ out:    li   a7, SYS_exit_group
 
 qemu-user 8.2.2 implements it: low byte 0x3b = 59 for `-cpu rv64` (FD, C, ZBA, ZBB, ZBS; asserted above through the mask), 0x3f = 63 for `-cpu max` and the default (adds V); QEMU 10.2.1 reports low byte 0xfb for `-cpu rv64` (also ZICBOZ and ZBC), which is why the example masks [E]; 3 for `rv64,zba=false,zbb=false,zbs=false` and `sifive-u54` [E].
 
-vDSO fast path: `__vdso_riscv_hwprobe` (version node `LINUX_4.15`) has the syscall's signature, answers from values cached in the vDSO data page for the all-CPUs case, and with `flags != 0` or a CPU mask on heterogeneous CPUs "defer[s] to the syscall". [S29] [S31] glibc's table lists it as `HAVE_RISCV_HWPROBE "__vdso_riscv_hwprobe"`. [S6]
+vDSO fast path: `__vdso_riscv_hwprobe` (version node `LINUX_4.15`) has the syscall's signature, answers from values cached in the vDSO data page for the all-CPUs case or, on homogeneous CPUs, for any mask. It "defer[s] to the syscall" for a CPU mask on heterogeneous CPUs, for flag bits other than `RISCV_HWPROBE_WHICH_CPUS`, and for `WHICH_CPUS` with an empty mask or heterogeneous CPUs; `WHICH_CPUS` with a NULL or zero-size CPU set returns `-EINVAL` from the vDSO itself. [S29] [S31] glibc's table lists it as `HAVE_RISCV_HWPROBE "__vdso_riscv_hwprobe"`. [S6]
 
 ### 5.3 Vector length (when V is present)
 
@@ -455,7 +455,7 @@ _start:
 - "A fully formed ELF image": find symbols via `DT_*` dynamic tags (`.hash`, `.gnu.hash`, `.dynsym`, `.dynstr`, `.gnu.version`) [S28] [S29]; "when looking up a symbol in the vDSO, you must always include the version to match the ABI you expect" [S28]. Name on riscv `linux-vdso.so.1`, "do not hardcode it". Calling convention is "standard C calling conventions", not the syscall ABI. [S28] Parsing `Elf64_Ehdr` -> `PT_DYNAMIC` -> `DT_GNU_HASH` in asm: not shown, untested.
 - Exported on RV64 (`vdso.lds.S`, version `LINUX_4.15`): `__vdso_rt_sigreturn`, `__vdso_gettimeofday`, `__vdso_clock_gettime`, `__vdso_clock_getres` (these three only with `CONFIG_64BIT` [S56]), `__vdso_getcpu`, `__vdso_flush_icache`, `__vdso_riscv_hwprobe`, `__vdso_getrandom` (only with `CONFIG_VDSO_GETRANDOM`) [S29]; vdso(7) lists only the first six [S28].
 - `__vdso_flush_icache(start, end, flags)` is the `riscv_flush_icache` syscall (259) on SMP kernels; uniprocessor kernels run `fence.i` in the vDSO. [S30] `__riscv_flush_icache()` "enforces ordering between stores and instruction cache fetches" [S32]: use it after writing code (JIT). Userspace must not emit `fence.i` by default (pitfall 8; `isa-rv64.md` 9.2).
-- vDSO calls do not appear in strace and are invisible to seccomp [S28], except when the function falls back to the real syscall (`__vdso_riscv_hwprobe` with `flags != 0`, `__vdso_flush_icache` on SMP), which is visible. [S31] [S60] [S30]
+- vDSO calls do not appear in strace and are invisible to seccomp [S28], except when the function falls back to the real syscall (`__vdso_riscv_hwprobe` with a mask on heterogeneous CPUs, with unknown flag bits, or `WHICH_CPUS` with an empty mask; `__vdso_flush_icache` on SMP), which is visible. [S31] [S60] [S30]
 
 ## 6. libc interop
 
@@ -509,7 +509,7 @@ $ riscv64-linux-gnu-ld -static -o hl_static $R/lib/crt1.o $R/lib/crti.o hl.o --s
 
 ### 6.3 Being called from C
 
-Rules are the psABI's (`abi-calling-convention.md` sections 1-2): args `a0..a7`, narrow integers sign-extended to 64 bits, result `a0`, callee-saved `s0..s11`/`sp`, `sp` 16-byte aligned at entry, procedures "should not modify the integer registers tp and gp". [S24]
+Rules are the psABI's (`abi-calling-convention.md` sections 1-2): args `a0..a7`; integer scalars narrower than 64 bits are widened by the sign of their type to 32 bits, then sign-extended to 64 bits (so `uint32_t` arrives sign-extended from bit 31, `uint8_t`/`uint16_t` zero-extended), result `a0`, callee-saved `s0..s11`/`sp`, `sp` 16-byte aligned at entry, procedures "should not modify the integer registers tp and gp". [S24]
 
 ```asm
 # check: assemble
@@ -538,7 +538,7 @@ An asm harness called it with `{0xffffffff, 0x80000000, 5}` and got the correct 
 | need | package (noble) | gives |
 |---|---|---|
 | assembler, linker, objdump, readelf | `binutils-riscv64-linux-gnu` [S44] | `riscv64-linux-gnu-{as,ld,objdump,readelf,nm,strip,...}` |
-| C compiler (optional) | `gcc-riscv64-linux-gnu` (13.2) [S45] | `riscv64-linux-gnu-gcc` |
+| C compiler (optional) | `gcc-riscv64-linux-gnu` (meta 13.2; installs `gcc-13-riscv64-linux-gnu` 13.3.0 [E]) [S45] | `riscv64-linux-gnu-gcc` |
 | libc headers + crt1.o + libc.a/so | `libc6-dev-riscv64-cross` (2.39) [S40] | `/usr/riscv64-linux-gnu/{include,lib}` |
 | runtime libc + `ld-linux-riscv64-lp64d.so.1` for `-L` | `libc6-riscv64-cross` [S46] | `/usr/riscv64-linux-gnu/lib/*.so` |
 | static-link helpers | `libgcc-13-dev-riscv64-cross` [S49] | `libgcc.a`, `libgcc_eh.a` |
@@ -552,7 +552,7 @@ One-liner (not run here: no sudo): `sudo apt install binutils-riscv64-linux-gnu 
 ### No-sudo fallback (what this environment uses) [E]
 
 ```console
-$ mkdir -p ~/rv/debs && cd ~/rv/debs && apt-get download binutils-riscv64-linux-gnu qemu-user-static gdb-multiarch libc6-riscv64-cross libc6-dev-riscv64-cross libgcc-13-dev-riscv64-cross
+$ mkdir -p ~/rv/debs && cd ~/rv/debs && apt-get download binutils-riscv64-linux-gnu qemu-user-static gdb-multiarch libc6-riscv64-cross libc6-dev-riscv64-cross libgcc-13-dev-riscv64-cross linux-libc-dev-riscv64-cross
 $ for d in *.deb; do dpkg -x "$d" ~/rv/root; done
 $ export PATH=~/rv/root/usr/bin:$PATH LD_LIBRARY_PATH=~/rv/root/usr/lib/x86_64-linux-gnu
 $ R=~/rv/root/usr/riscv64-linux-gnu        # sysroot for qemu -L and ld
@@ -565,10 +565,10 @@ $ R=~/rv/root/usr/riscv64-linux-gnu        # sysroot for qemu -L and ld
 
 ### Hosts without these packages: container route [E]
 
-QEMU's user-mode emulator is supported on Linux and BSD hosts only [S65], so on macOS or Windows `qemu-riscv64` cannot run natively. The skill's `Dockerfile` (Ubuntu 24.04, the packages of the table above including riscv gcc) and `scripts/rv-docker.sh` cover those hosts and any Linux distribution without the apt packages:
+QEMU's user-mode emulation exists only as linux-user and bsd-user [S65]; there is no macOS or Windows build of it, so there `qemu-riscv64` cannot run natively. The skill's `Dockerfile` (Ubuntu 24.04, the packages of the table above including riscv gcc) and `scripts/rv-docker.sh` cover those hosts and any Linux distribution without the apt packages:
 
 ```console
-$ scripts/rv-docker.sh rv-run.sh -d prog.s                  # first use builds the image (about 1 GB, needs network)
+$ scripts/rv-docker.sh rv-run.sh -d prog.s                  # first use builds the image (about 1.3 GB on disk, needs network)
 $ scripts/rv-docker.sh sh -c 'riscv64-linux-gnu-gcc -O2 -static t.c -o t && qemu-riscv64-static ./t'
 $ scripts/rv-docker.sh check_examples.py notes.md
 ```
@@ -590,7 +590,7 @@ Binary `qemu-riscv64` (pkg `qemu-user`) or `qemu-riscv64-static`; `qemu-riscv64 
 | `-L path` (`QEMU_LD_PREFIX`) | ELF interpreter prefix (sysroot), dynamic executables only; default `/usr/gnemul/qemu-riscv64` [E] |
 | `-g port` (`QEMU_GDB`) | "Wait gdb connection to a port (e.g., 1234)"; master docs add `,suspend=n`, absent from the v8.2.2 docs: the 8.2.2 binary still waited with `-g 12394,suspend=n` (killed by `timeout 5`, status 124) [S48] [E] |
 | `-d item,...` (`QEMU_LOG`), `-D file` | log items (`-d help`); `-d in_asm` prints each translated block (address, encoding, disassembly) [E]; add `-one-insn-per-tb` so the log follows execution order |
-| `-strace` (`QEMU_STRACE`) | "Print system calls and arguments similar to the 'strace' program"; real `strace` does not work (no ptrace) |
+| `-strace` (`QEMU_STRACE`) | "Print system calls and arguments similar to the 'strace' program"; a riscv `strace` binary cannot trace guest programs under qemu-user (no ptrace emulation); host `strace -f qemu-riscv64-static ./prog` works but shows host syscalls (`write(1, "Hello, RV64!\n", 13) = 13`) [E] |
 
 `-strace` prints host-style results (`openat(AT_FDCWD,"/nonexistent/file",O_RDONLY) = -1 errno=2 (No such file or directory)`), not the raw `a0 = -2` the guest sees; each real line carries the host pid prefix [E].
 
@@ -608,7 +608,7 @@ pc             0x100bc	0x100bc <_start+12>
 [Inferior 1 (process N) exited normally]
 ```
 
-The target is stopped at the first instruction after `target remote`; a breakpoint at the current pc is not hit by `continue` (`break *_start; continue` ran to exit, so did `break _start` on a `-g` build; on a build without `-g`, gdb moved `break _start` to 0x100c0, the `ecall` of 4.1, and that one was hit) [E]. Assemble with `as -g` for source lines. A harmless `BFD: warning: system-supplied DSO ... has a corrupt string table index` appears (qemu's vDSO) [E]. `stepi` over `ecall` works.
+Output above is trimmed (gdb also prints the architecture line, the BFD warning, and `0x... in _start ()` lines) [E]. The target is stopped at the first instruction after `target remote`; a breakpoint at the current pc is not hit by `continue` (`break *_start; continue` ran to exit, so did `break _start` on a `-g` build; on a build without `-g`, gdb moved `break _start` to 0x100c0, the `ecall` of 4.1, and that one was hit) [E]. Assemble with `as -g` for source lines. A harmless `BFD: warning: system-supplied DSO ... has a corrupt string table index` appears (qemu's vDSO) [E]. `stepi` over `ecall` works.
 
 ### binfmt_misc
 
@@ -618,7 +618,7 @@ Format `:name:type:offset:magic:mask:interpreter:flags` written to `/proc/sys/fs
 
 1. **x86/ARM habits**: no `open`, `fork`, `dup2`, `pipe`, `stat`, `poll`, `mkdir`, `unlink`, `rename`, `access`, `time` on riscv64 (section 2). An x86-64 number is not necessarily `-ENOSYS`, it silently runs another riscv call: x86-64 `write` = 1 is riscv `io_destroy`, `open` = 2 `io_submit`, `getpid` = 39 `umount2`, `exit` = 60 `quotactl` [S61] [S9]; `-ENOSYS` only for unassigned numbers or >= `NR_syscalls` [S2].
 2. **`a0` is both arg 1 and result; a failed call leaves `-errno` in `a0`**, not -1 (libc converts). Test with `bgeu a0, -4095` for pointer-returning calls, `bltz` only when success cannot have the top bit set [S4]. Keep nothing live in `a1` (section 1 rule).
-3. **At `_start` only `sp` is meaningful** (section 3). With default linking a bare `_start` using gp-relaxed data dies with SIGSEGV (139) at gp = 0: set `gp` under `.option norelax`, or link with `--no-relax`; details and the `la` caveat in `abi-calling-convention.md` section 9 "Linker relaxation and gp" [E].
+3. **At `_start` only `sp` is meaningful** (section 3). With default linking a bare `_start` may die with SIGSEGV (139) at gp = 0 when the linker relaxes a data access to `gp` (data inside gp's +-2 KiB window): set `gp` under `.option norelax`, or link with `--no-relax`; details and the `la` caveat in `abi-calling-convention.md` section 9 "Linker relaxation and gp" [E].
 4. **qemu-user is not a kernel.** `-cpu` decides which extensions exist (`-cpu rv64` has no V: first vector instruction -> SIGILL, status 132), `riscv_hwprobe` answers come from QEMU's CPU model, its vDSO is QEMU's own, `-strace` prints host errno style, `ecall` does not discard vector state. Test hwprobe/vDSO/vector paths also on real RISC-V Linux (unverified here).
 5. **hwprobe returns 0 even if a key is unknown** [S55] [S31]: check `pairs[i].key == -1`; `-ENOSYS` on kernels without the syscall (before 6.4, section 5.2); value-like keys read -1 when harts disagree. [S25]
 6. **Stack alignment**: 16 bytes at every call into libc/C ("128-bit boundary upon procedure entry") [S24]. A misaligned `sp` does not necessarily fail fast: `printf` with `sp` 8 mod 16 still printed correctly under qemu-user [E], so "it ran" is no evidence of alignment.

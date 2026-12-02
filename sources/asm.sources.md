@@ -951,6 +951,14 @@ Claim: R_RISCV_CALL deprecated
 
 Claim: call relaxation to jal
 
+> HI20:: `(symbol_address + 0x800) >> 12`
+
+Claim: absolute HI20 formula (R_RISCV_HI20 / LO12 pair; fetched 2026-12-02, line 1391)
+
+> LO12:: `symbol_address`
+
+Claim: absolute LO12 formula (fetched 2026-12-02, line 1392)
+
 > HI20:: `(symbol_address - hi20_reloc_offset + 0x800) >> 12`
 
 Claim: PC-relative HI20 formula

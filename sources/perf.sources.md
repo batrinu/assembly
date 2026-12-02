@@ -95,7 +95,8 @@ Q9: . csr:vl[] = VLMAX if `AVL {ge} (2 * VLMAX)`
 Q10: . Deterministic on any given implementation for same input AVL and VLMAX values
 Q11: The configuration-setting instructions do not depend on csr:vstart[];
 Q12: takes a csr:vtype[] value from _rs2_ and can be used for context restore.
-Claim: AVL encoding table, vl constraints, vsetivli uimm5 AVL, x0,x0 form reserved when VLMAX changes, vset* reset vstart, vsetvl for context restore.
+Q13: Use of the instructions is also reserved if csr::[vill] was 1 beforehand.
+Claim: AVL encoding table, vl constraints, vsetivli uimm5 AVL, x0,x0 form reserved when VLMAX changes or when vill was 1 beforehand, vset* reset vstart, vsetvl for context restore.
 
 ## S9
 URL: https://raw.githubusercontent.com/riscv/riscv-isa-manual/main/src/unpriv/vector-common.adoc
@@ -184,6 +185,7 @@ Q5: The unsigned insn:vwredsumu.vs[] instruction zero-extends the SEW-wide
 Q6: NOTE: The ordered reduction supports compiler auto-vectorization, while
 Q7: the unordered FP sum allows for faster implementations.
 Q8: The reduction tree structure must be deterministic for a given value
+Q9: For both insn:vwredsumu.vs[] and insn:vwredsum.vs[], overflows wrap around.#
 Claim: Reduction semantics: scalar operand in element 0, inactive elements excluded, vl=0 leaves vd, vstart!=0 traps, widening sums wrap, ordered vs unordered FP sums.
 
 ## S17
@@ -514,7 +516,12 @@ Claim: QEMU 8.2.2 maximum supported VLEN is 1024.
 URL: https://raw.githubusercontent.com/riscv/riscv-isa-manual/main/src/unpriv/m-st-ext.adoc
 Q1: Microarchitectures can then fuse these into a single multiply operation instead
 Q2: Microarchitectures can then fuse these into a single divide operation instead of
-Claim: The ISA manual recommends mulh[s][u] followed by mul (same operand order) and div[u] followed by rem[u] so that microarchitectures can fuse them.
+Q3: code sequence is insn:mulh[rdh,rs1,rs2] followed by insn:mul[rdl,rs1,rs2].
+Q4: and `rdh` cannot be the same as `rs1` or `rs2`.
+Q5: recommended code sequence is insn:div[rdq,rs1,rs2] followed by rem[rdr,rs1,rs2].
+Q6: insn:divu[] and insn:remu[] can also be used if appropriate. Note that `rdq` can
+Q7: not be the same as `rs1` or `rs2`.
+Claim: The ISA manual recommends mulh[s][u] rdh,rs1,rs2 followed by mul rdl,rs1,rs2 (same operand order, rdh not rs1/rs2) and div[u] rdq,rs1,rs2 followed by rem[u] rdr,rs1,rs2 (rdq not rs1/rs2) so that microarchitectures can fuse them.
 
 ## S51
 URL: https://raw.githubusercontent.com/torvalds/linux/master/arch/riscv/include/asm/vector.h
@@ -611,3 +618,16 @@ Q2: [#norm:vid_op]#The insn:vid.v[] instruction writes each element's index to t
 Q3: [#norm:vid_vs2_nv0_rsv]#The `vs2` field of the instruction must be set to `v0`, otherwise the
 Q4: vrsub.vx vd, vs2, rs1, vm   # vd[i] = x[rs1] - vs2[i]
 Claim: vid.v writes element indices 0..vl-1; vrsub.vx computes x[rs1] - vs2[i], so vid.v then vrsub.vx with rs1 = vl-1 gives the reversed index vector.
+
+## S59
+URL: https://raw.githubusercontent.com/torvalds/linux/v6.4/arch/riscv/include/uapi/asm/unistd.h
+Q1: #define __NR_riscv_hwprobe (__NR_arch_specific_syscall + 14)
+Claim: Linux v6.4 defines the riscv_hwprobe syscall number (the uapi hwprobe.h header is 404 at tag v6.3, `[E]` curl).
+
+## S60
+URL: https://raw.githubusercontent.com/torvalds/linux/v6.5/arch/riscv/include/uapi/asm/hwprobe.h
+Q1: #define		RISCV_HWPROBE_IMA_V		(1 << 2)
+Q2: #define		RISCV_HWPROBE_EXT_ZBA		(1 << 3)
+Q3: #define		RISCV_HWPROBE_EXT_ZBB		(1 << 4)
+Q4: #define		RISCV_HWPROBE_EXT_ZBS		(1 << 5)
+Claim: Linux v6.5 hwprobe.h defines the IMA_V, EXT_ZBA, EXT_ZBB and EXT_ZBS bits of RISCV_HWPROBE_KEY_IMA_EXT_0; the same file at tag v6.4 has none of them (`[E]` grep).

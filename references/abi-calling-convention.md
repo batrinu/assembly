@@ -1,6 +1,6 @@
 # RISC-V RV64 psABI: calling convention, stack, ELF, relocations
 
-Scope: RV64 on Linux, hand-written GNU as. Markers: `[Sn]` = quoted in `sources/abi.sources.md`; `[E]` = reproduced with the local toolchain (binutils 2.42, qemu-user 8.2.2, gdb 15.1; command shown or in the adjacent example); `unverified` = not checked. psABI text read at riscv-elf-psabi-doc master `56561cb` (2026-11-16) and re-read at `9d1eacc` (2026-12-02; riscv-elf.adoc unchanged, riscv-cc.adoc changed in two sentences, reflected in sections 2 and 3). Nothing below is from memory.
+Scope: RV64 on Linux, hand-written GNU as. Markers: `[Sn]` = quoted in `sources/abi.sources.md`; `[E]` = reproduced with the local toolchain (binutils 2.42, qemu-user 8.2.2, gdb 15.1, riscv64-linux-gnu-gcc 13.3.0; command shown or in the adjacent example); `unverified` = not checked. psABI text read at riscv-elf-psabi-doc master `56561cb` (2026-11-16) and re-read at `9d1eacc` (2026-12-02; riscv-elf.adoc unchanged, riscv-cc.adoc changed in two sentences, reflected in sections 2 and 3), then at `699b8f1` (2026-12-02; riscv-cc.adoc unchanged, riscv-elf.adoc "Procedure Calls" and the call-relaxation text reworded, reflected in sections 8 and 9). Nothing below is from memory.
 
 **Contents:** 1 Registers - 2 Integer CC - 3 FP CC - 4 Varargs - 5 Stack/frames/red zone - 6 ABI names, -march/-mabi, e_flags - 7 Code models - 8 Relocations - 9 Relaxation and gp - 10 TLS - 11 ELF attributes/symbols - 12 DWARF and CFI - 13 Syscalls - 14 Pitfalls - 15 Cheat sheet - 16 Struct offsets - 17 Rarely needed (attribute merge rules, ld crash)
 
@@ -94,10 +94,10 @@ Adds fa0-fa7 (fa0-fa1 return). Named args only; variadic args follow the integer
 - "struct" is flattened (nested structs and arrays; empty fields and zero-length arrays ignored; `packed`/`aligned` irrelevant) [S9]:
   - one real: like a standalone real if it gets an FP register, else as an integer-convention aggregate;
   - two reals (each <= ABI_FLEN) and 2 free FP regs: two FP regs in memory order, no aligned-pair requirement;
-  - one real + one integer/bitfield (<= XLEN): one FP reg + one int reg, either field order;
+  - one real (<= ABI_FLEN) + one integer/bitfield (<= XLEN), with at least one FP and one integer arg reg free: one FP reg + one int reg, either field order; an integer narrower than XLEN leaves the remaining bits unspecified; otherwise integer convention [S81]. gcc 13.3: `struct {double d; int i;}` = {2.0, -1} -> `fld fa0` + `li a0,-1` [E];
   - complex: like a struct of two reals;
   - anything else (and **all unions**): integer convention.
-- `long double` (128-bit) exceeds ABI_FLEN=64 under lp64d, so it goes in a pair of integer registers (derived from S9 + S10 + S14).
+- `long double` (128-bit) exceeds ABI_FLEN=64 under lp64d, so it follows the 2xXLEN integer scalar rule [S5]: usually an a-register pair, split register/stack when only one is left, stack when none (derived from S5 + S9 + S10 + S14). gcc 13.3 `-O2` [E]: `take_ld(1.0L)` -> `ld a0,0(a5); ld a1,8(a5)`; with seven `long` args before it, low half in `a7`, high half at `0(sp)`.
 - Returns mirror first-named-argument placement [S9].
 
 ## 4. Varargs
@@ -219,7 +219,7 @@ fact:                         # long fact(long n)
 
 With no `-mabi`, `-march=rv64imac` and F-only `rv64imafc` give soft-float; `-march=rv64gcq -mabi=lp64q` gives 0x7 (RVC + QUAD) [E]. Errors [E]: `as -march=rv64imac -mabi=lp64d` -> `Error: ilp32d/lp64d ABI can't be used when d extension isn't supported` (lp64q without Q likewise); `ld` on lp64d + lp64 objects -> `can't link soft-float modules with double-float modules` + `failed to merge target specific data`.
 
-`e_flags` layout [S21]: bit0 `EF_RISCV_RVC` 0x1, bits1-2 float ABI (mask 0x6), bit3 `EF_RISCV_RVE` 0x8, bit4 `EF_RISCV_TSO` 0x10, bit5 `EF_RISCV_RV64ILP32` 0x20 (experimental), bits 24-31 non-standard. The float ABI does not control whether FP instructions are used internally [S21].
+`e_flags` layout [S21]: bit0 `EF_RISCV_RVC` 0x1, bits1-2 float ABI (mask 0x6), bit3 `EF_RISCV_RVE` 0x8, bit4 `EF_RISCV_TSO` 0x10, bit5 `EF_RISCV_RV64ILP32` 0x20 (experimental), bit6 `EF_RISCV_RVY` 0x40 (RVY pure-capability ABI; its calling conventions "are not yet defined") [S82], bits 24-31 non-standard. The layout table [S21] still lists only RVC to RV64ILP32 before *Reserved*. The float ABI does not control whether FP instructions are used internally [S21].
 
 Link-time merge [S22]: RVC and TSO are OR-ed; float ABI, RVE and RV64ILP32 mismatches are errors. Observed with ld 2.42 [E]: an rv64g object (0x4) plus an rv64gc one links to 0x5; an `_ztso` object plus an rv64gc one links to 0x15; lp64d with lp64f, lp64 or lp64e objects is a link error. So mixing `-march` is fine, mixing `-mabi` is not.
 
@@ -248,8 +248,8 @@ Reach test [E]: the `lui %hi(var)` program links and runs at the default 0x10000
 | `%tprel_hi/lo/add(sym)` | TPREL_HI20 29 / LO12_I 30 / LO12_S 31 / ADD 32 | TLS local exec; `%tprel_add` is a 4th operand of `add ..., tp, %tprel_add(sym)` | S23 S50 |
 | `%tls_ie_pcrel_hi` / `%tls_gd_pcrel_hi` | TLS_GOT_HI20 (21) / TLS_GD_HI20 (22) | = `la.tls.ie` / `la.tls.gd` | S50 S23 |
 | `%tlsdesc_hi/load_lo/add_lo/call` | TLSDESC_HI20 62, LOAD_LO12 63, ADD_LO12 64, CALL 65 | in the psABI; **rejected by binutils 2.42 `as`**, as is a `la.tlsdesc` pseudo | S23 S28 [E] |
-| `call sym` / `call sym@plt` | CALL (18, deprecated) / CALL_PLT (19) on `auipc ra`+`jalr ra` | "interchangeable" [S26]; binutils 2.42 emits CALL_PLT + RELAX for both [E]; `tail sym` = same pair via `t1` and `jr` (asm manual: `x6`, `x7` with Zicfilp, which 2.42 does not accept) [S54] [E] | S26 S54 |
-| `j`/`jal`, branch | JAL (17) +-1 MiB (21-bit even offset), no RELAX [E]; BRANCH (16) +-4 KiB (13-bit even offset) | | S23 S26 |
+| `call sym` / `call sym@plt` | CALL_PLT (19) + RELAX on `auipc ra`+`jalr ra` for both; CALL (18) is a deprecated alias | psABI: "interchangeable", `@plt` "optional and ignored"; a CALL_PLT to a non-preemptible, non-IFUNC symbol in the same input section must not use a PLT entry [S26]; binutils 2.42 emits CALL_PLT + RELAX for both [E]; `tail sym` = same pair via `t1` and `jr` (asm manual: `x6`, `x7` with Zicfilp, which 2.42 does not accept) [S54] [E] | S26 S54 |
+| `j`/`jal`, branch | JAL (17) +-1 MiB (21-bit even offset), no RELAX [E]; BRANCH (16) +-4 KiB (13-bit even offset) | as 2.42 [E], with or without `-mno-relax`: `beq a0,a1,ext` (undefined) and a `beq` to a label in another section become `bne a0,a1,.+8` + `j` with R_RISCV_JAL; only a `beq` to a global in the same section keeps `beq` + R_RISCV_BRANCH | S23 S26 |
 | relax on | RELAX (51) at same offset | licence for the linker to rewrite. Observed on `call`/`tail`, `%hi`/`%lo`, `%pcrel_hi`/`%pcrel_lo`, `%tprel_*`, and the `%pcrel_lo` after `%got_pcrel_hi`; **not** on `jal`/branches or on an explicit `auipc ... %got_pcrel_hi` (`la -fpic`/`lga` do put it there) [E] | S31 |
 | `.p2align` in relaxed text | ALIGN (43), addend = padding bytes | worst-case padding up front; the linker only deletes bytes [S32] [E: `.p2align 4` at offset 0 gave `R_RISCV_ALIGN *ABS*+0xe`] | S23 S32 |
 | data words | 32 (1), 64 (2), 32_PCREL (57), ADD8-64 (33-36), SUB8-64 (37-40), SET6-32 (53-56), SUB6 (52) (label differences); dynamic only: RELATIVE 3, JUMP_SLOT 5, TLS_DTPMOD64 7, TLS_DTPREL64 9, TLS_TPREL64 11, TLSDESC 12, IRELATIVE 58 | | S23 |
@@ -280,7 +280,7 @@ _start:
 var: .byte 14
 ```
 
-`objdump -dr` on the object lists exactly the relocations named in the comments (and, without `.option norelax`, an `R_RISCV_RELAX` beside each) [E]. `la.tls.ie`/`la.tls.gd` (TLS_GOT_HI20 / TLS_GD_HI20 + PCREL_LO12_I), `call __tls_get_addr@plt` (CALL_PLT) and `auipc ... %got_pcrel_hi(ext)` + `ld %pcrel_lo(1b)` assemble and carry the relocations in the table [E]; `as -fpic` makes plain `la a0, ext` the GOT form.
+`riscv64-linux-gnu-objdump -dr` on the object lists exactly the relocations named in the comments (and, without `.option norelax`, an `R_RISCV_RELAX` beside each) [E]. `la.tls.ie`/`la.tls.gd` (TLS_GOT_HI20 / TLS_GD_HI20 + PCREL_LO12_I), `call __tls_get_addr@plt` (CALL_PLT) and `auipc ... %got_pcrel_hi(ext)` + `ld %pcrel_lo(1b)` assemble and carry the relocations in the table [E]; `as -fpic` makes plain `la a0, ext` the GOT form.
 
 ## 9. Linker relaxation and gp
 
@@ -298,10 +298,10 @@ Observed [E]: `call fact` linked to `jal ra, <fact>`; a call target 0xFF000 byte
 
 ### gp: the bare-`_start` crash
 
-**Symptom:** a program with no libc startup dies with SIGSEGV (qemu-user exit 139) on its first access to static data, and `objdump -d` shows `lbu a0,-2032(gp)` or `addi a1,gp,-2032` where the source said `lbu a0, var` / `la a1, var`.
+**Symptom:** a program with no libc startup dies with SIGSEGV (qemu-user exit 139) on its first access to static data, and `riscv64-linux-gnu-objdump -d` shows `lbu a0,-2032(gp)` or `addi a1,gp,-2032` where the source said `lbu a0, var` / `la a1, var`.
 **Cause:** the linker defines `__global_pointer$`; "It is assumed that program startup code will load the value of the `__global_pointer$` symbol into register `gp`" [S30]. With relaxation on, ld rewrites every near-data access (`lbu a0, var` and `la` both observed) to `off(gp)`, and nothing set `gp`: qemu-user starts with `gp`=0 [E]. Confirmed in gdb: `Program received signal SIGSEGV` at the first such instruction, `p/x $gp` = 0 [E]. (What a real Linux kernel or the C runtime does at entry: `unverified`.)
 
-**Fixes** (any one) [E]: (a) initialise `gp` at the top of `_start` with relaxation off (example below); (b) `.option norelax` at the top of the file or `as -mno-relax`, so no RELAX relocations exist [S51] [S52]; (c) `ld --no-relax`. Each of (b) and (c) alone makes the example below, with its init block removed, exit 42 instead of 139. Never leave the init pair relaxable: it relaxes into a NOP-like `mv gp, gp` [S30] [S51]; observed [E]: without the `.option norelax` wrapper ld rewrote it to `addi gp,gp,0`, `gp` stayed 0 and the program exited 139.
+**Fixes** (any one) [E]: (a) initialise `gp` at the top of `_start` with relaxation off (example below); (b) `.option norelax` at the top of the file or `as -mno-relax`, so no RELAX relocations exist [S51] [S52]; (c) `ld --no-relax`. Each of (b) and (c) alone makes the example below, with its init block removed, exit 42 instead of 139. Never leave the init pair relaxable: it relaxes into a NOP-like `mv gp, gp` [S30] [S51]; observed [E]: without the `.option norelax` wrapper ld deleted the `auipc` and rewrote the `addi` to `addi gp,gp,0` (00018193, which objdump prints as `mv gp,gp`), `gp` stayed 0 and the program exited 139.
 
 ```asm
 # check: run exit=42
@@ -324,7 +324,7 @@ pad: .skip 16
 var: .byte 21
 ```
 
-After `ld`, `lbu a0, var` becomes `lbu a0,-2032(gp)` with no `lui`/`auipc`; delete the init block and it exits 139 [E]. `__global_pointer$` must be in `.dynsym` for dynamically linked executables with gp-relative accesses [S30]. An absent `Tag_RISCV_x3_reg_usage` is treated as 0, i.e. gp-relaxable [S30]. `tp` has the same bare-`_start` problem (section 10). Diagnose a binary: `objdump -d x | grep '(gp)'`; `nm x | grep global_pointer` gives the value `gp` should hold.
+After `ld`, `lbu a0, var` becomes `lbu a0,-2032(gp)` with no `lui`/`auipc`; delete the init block and it exits 139 [E]. `__global_pointer$` must be in `.dynsym` for dynamically linked executables with gp-relative accesses [S30]. An absent `Tag_RISCV_x3_reg_usage` is treated as 0, i.e. gp-relaxable [S30]. `tp` has the same bare-`_start` problem (section 10). Diagnose a binary: `riscv64-linux-gnu-objdump -d x | grep '(gp)'`; `nm x | grep global_pointer` gives the value `gp` should hold.
 
 ## 10. TLS
 
@@ -368,7 +368,7 @@ Without the `norelax` wrapper, moving `tlsblk` 16 bytes further into gp range tu
 
 ## 11. ELF attributes, symbols, mapping symbols
 
-- `.riscv.attributes` (type `SHT_RISCV_ATTRIBUTES` 0x70000003): odd tag = string, even = integer; unknown tag with `(N % 128) < 64` is an error, `>= 64` ignorable [S29]. View with `readelf -A`; by default `as` emits only `Tag_RISCV_arch` (the normalised `-march` string, which merges as a superset at link time); `as -mno-arch-attr` suppresses the section, which is only generated when no `.attribute` is given [S52] [E]. Directive: `.attribute` takes a number or `Tag_RISCV_arch` / `_stack_align` / `_unaligned_access` / `_priv_spec*` [S51]; the short forms `arch`, `stack_align`, `unaligned_access` and plain numbers also assemble [E]. Tag table and merge rules: section 17.
+- `.riscv.attributes` (type `SHT_RISCV_ATTRIBUTES` 0x70000003): odd tag = string, even = integer; unknown tag with `(N % 128) < 64` is an error, `>= 64` ignorable [S29]. View with `readelf -A`; by default `as` emits only `Tag_RISCV_arch` (the normalised `-march` string, which merges as a superset at link time); `as -mno-arch-attr` drops the section only when the source has no `.attribute`; with `.attribute stack_align, 16` the output still has `Tag_RISCV_arch` as well as `Tag_RISCV_stack_align` [S52] [E]. Directive: `.attribute` takes a number or `Tag_RISCV_arch` / `_stack_align` / `_unaligned_access` / `_priv_spec*` [S51]; the short forms `arch`, `stack_align`, `unaligned_access` and plain numbers also assemble [E]. Tag table and merge rules: section 17.
 - Symbols: `st_other` bit 0x80 = `STO_RISCV_VARIANT_CC` marks functions not following the standard CC; the object needs `DT_RISCV_VARIANT_CC` (0x70000001) if it has JUMP_SLOTs to such symbols [S34].
 - Mapping symbols (local, NOTYPE, size 0): `$d` data, `$x` code, `$x<ISA>` code with a different ISA string; used by disassemblers [S33].
 - `PT_RISCV_ATTRIBUTES` is deprecated [S34].
@@ -396,7 +396,7 @@ Directives [S53]:
 
 Rules: a directive takes effect at the address where it sits (`.cfi_def_cfa_offset 16` before the `addi sp, sp, -16` gave a rule from the function's first byte, after it a `DW_CFA_advance_loc` first [E]), so put each one immediately after the instruction it describes; with an `s0`-based CFA, switch back to an `sp` CFA in the same step `s0` is reloaded (the `fact` example, section 5) [E].
 
-Early epilogue in the middle of a body, sp-only frame (assemble-only; `readelf --debug-dump=frames` shows `DW_CFA_remember_state` ... `DW_CFA_restore_state` after the `ret`, so code after the `ret` has the full frame again) and register-name forms [E]:
+Early epilogue in the middle of a body, sp-only frame (assemble-only; `readelf --debug-dump=frames` shows `DW_CFA_remember_state` ... `DW_CFA_restore_state` after the `ret`, so code after the `ret` has the full frame again) and register-name forms [E]. Every epilogue needs its own CFI rows: remember/restore only brings the body's rules back after the first one, so the second epilogue repeats `.cfi_restore ra` and `.cfi_def_cfa_offset 0` (in the FDE they appear as a second `DW_CFA_restore: r1 (ra)` and `DW_CFA_def_cfa_offset: 0` after the `DW_CFA_restore_state` [E]):
 
 ```asm
 # check: assemble
@@ -415,7 +415,9 @@ f:  .cfi_startproc
     ret
     .cfi_restore_state
 1:  ld   ra, 8(sp)
+    .cfi_restore ra
     addi sp, sp, 16
+    .cfi_def_cfa_offset 0
     ret
     .cfi_endproc
 
@@ -429,7 +431,7 @@ gdb 15.1 over `qemu-riscv64-static -g PORT` uses this: with the section 5 `fact`
 
 ## 13. Syscalls and the vector caveat
 
-psABI: "The calling convention for system calls does not fall within the scope of this document." [S15]. Linux: `ecall`, number in `a7`, args `a0-a5` [S70]. One rule (owner: `linux-userspace.md` section 1, with the kernel-source proof): result in `a0` only; the kernel restores `a1`-`a7`; syscall(2) also lists `a1` as a second return register, so do not keep live data in `a1` across a call you have not checked. Vector registers are clobbered by system calls [S80], so reload them after any `ecall` in a vector loop.
+psABI: "The calling convention for system calls does not fall within the scope of this document." [S15]. Linux: `ecall`, number in `a7`, args `a0-a5` [S70]. One rule (owner: `linux-userspace.md` section 1, with the kernel-source proof): result in `a0` only; the kernel restores `a1`-`a7` (kernel-source proof in that file, not repeated in this file's sources); syscall(2) also lists `a1` as a second return register, so do not keep live data in `a1` across a call you have not checked. Vector registers are clobbered by system calls [S80], so reload them after any `ecall` in a vector loop.
 
 ## 14. Pitfalls
 
@@ -443,26 +445,36 @@ psABI: "The calling convention for system calls does not fall within the scope o
 
 ## 15. Inspect-it cheat sheet
 
+On a cross host (x86-64 here) plain `objdump -d` fails with `can't disassemble for architecture UNKNOWN!` [E]; use `riscv64-linux-gnu-objdump`. Plain `readelf` reads any ELF.
+
 ```console
 $ readelf -h x.o | grep -E 'Flags|Class'        # e_flags: RVC / float ABI / RVE / TSO
 $ readelf -A x.o                                # .riscv.attributes (arch, stack_align, ...)
 $ readelf -rW x.o                               # relocations incl. R_RISCV_RELAX / ALIGN
-$ objdump -dr x.o                               # code + relocation next to each instruction
+$ riscv64-linux-gnu-objdump -dr x.o             # code + relocation next to each instruction
 $ readelf --debug-dump=frames x                 # CFI: CIE/FDE, DW_CFA_* with DWARF numbers
 ```
 
 ## 16. Struct offsets: `.equ` offsets that match the C layout
 
-LP64 sizes/alignments (bytes) [S16] [S14]: `char`/`bool` 1/1, `short` 2/2, `int` 4/4, `long`/`long long`/pointer 8/8, `float` 4/4, `double` 8/8, `long double` and `__int128` 16/16, `wchar_t` 4/4 (Linux, signed). "Structs and unions are aligned to the alignment of their most strictly aligned member. The size of any object is a multiple of its alignment." [S16] Field offset = running offset rounded up to the field's alignment: the ordinary C rule, not restated in the psABI text read here, so `unverified` on RISC-V (no RISC-V C compiler available; x86-64 host gcc `offsetof` gives the same numbers for these types [E]).
+LP64 sizes/alignments (bytes) [S16] [S14]: `char`/`bool` 1/1, `short` 2/2, `int` 4/4, `long`/`long long`/pointer 8/8, `float` 4/4, `double` 8/8, `long double` and `__int128` 16/16, `wchar_t` 4/4 (Linux, signed). "Structs and unions are aligned to the alignment of their most strictly aligned member. The size of any object is a multiple of its alignment." [S16] Field offset = running offset rounded up to the field's alignment (the ordinary C rule; the psABI text read here does not restate it). riscv64-linux-gnu-gcc 13.3 gives offsets 0 2 4 8 16, sizeof 24, alignof 8 for `struct rec` [E: the `_Static_assert` block below compiles; changing the `flag` offset to 17 fails with `static assertion failed: "flag"`].
 
 ```c
 // check: compile
 #include <stdint.h>
+#include <stddef.h>
 struct rec { uint8_t kind; uint16_t port; uint32_t id; uint64_t val; uint8_t flag; };
 /* offsets 0 2 4 8 16; sizeof 24 (7 bytes tail padding); alignof 8 */
+_Static_assert(offsetof(struct rec, kind) == 0, "kind");
+_Static_assert(offsetof(struct rec, port) == 2, "port");
+_Static_assert(offsetof(struct rec, id) == 4, "id");
+_Static_assert(offsetof(struct rec, val) == 8, "val");
+_Static_assert(offsetof(struct rec, flag) == 16, "flag");
+_Static_assert(sizeof(struct rec) == 24, "size");
+_Static_assert(_Alignof(struct rec) == 8, "align");
 ```
 
-One `.equ` per field plus the size; no literal offsets in code. The macro lays data out with `.org`, which errors (`attempt to move .org backwards`) if an offset is too small for the preceding fields, so data and code share one definition; the loop strides by `REC_SIZE`. The second record has the top bit set in `kind`, `port` and `id`, so the exit status (the field sum mod 256 = 59, plus 0 from the `srli` only if every load zero-extended) also tells `lbu`/`lhu`/`lwu` from `lb`/`lh`/`lw`: swapping any one gives 58 [E]. It checks that code and data agree on one set of offsets (changing `REC_SIZE` to 32 still exits 59), not that they equal the C compiler's: that part is the `unverified` rule above.
+One `.equ` per field plus the size; no literal offsets in code. The macro lays data out with `.org`, which errors (`attempt to move .org backwards`) if an offset is too small for the preceding fields, so data and code share one definition; the loop strides by `REC_SIZE`. The second record has the top bit set in `kind`, `port` and `id`, so the exit status (the field sum mod 256 = 59, plus 0 from the `srli` only if every load zero-extended) also tells `lbu`/`lhu`/`lwu` from `lb`/`lh`/`lw`: swapping any one gives 58 [E]. It checks that code and data agree on one set of offsets (changing `REC_SIZE` to 32 still exits 59), not that they equal the C compiler's: that part is the `_Static_assert` block above (gcc 13.3) [E].
 
 ```asm
 # check: run exit=59

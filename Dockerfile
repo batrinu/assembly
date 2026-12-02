@@ -15,5 +15,15 @@ RUN apt-get update \
       gcc-riscv64-linux-gnu libc6-dev-riscv64-cross \
      || echo "assembly-riscv: riscv gcc not installed; C blocks will be skipped") \
  && rm -rf /var/lib/apt/lists/*
+# Optional Z80 tools for references/from-other-isas.md (scripts/check_foreign.py skips its blocks without them).
+RUN apt-get update \
+ && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends z80asm sdcc-ucsim \
+     || echo "assembly-riscv: Z80 tools not installed; z80 blocks will be skipped") \
+ && rm -rf /var/lib/apt/lists/*
+# Optional full-system emulator for the bare-metal blocks of references/privileged-and-bare-metal.md.
+RUN apt-get update \
+ && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-system-misc \
+     || echo "assembly-riscv: qemu-system not installed; system blocks will be skipped") \
+ && rm -rf /var/lib/apt/lists/*
 ENV PATH=/opt/rv:$PATH HOME=/tmp
 WORKDIR /work

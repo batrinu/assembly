@@ -8,7 +8,7 @@ Owners elsewhere: CFI directives (`abi-calling-convention.md`, "DWARF registers 
 
 ## 1. The debug loop
 
-Terminal 1 (blocks until gdb connects; `-g` takes a port; `-cpu max` enables V, which plain `-cpu rv64` lacks, while Zba/Zbb already executed on `-cpu rv64` in 8.2.2) [S21][E]:
+Terminal 1 (blocks until gdb connects; `-g` takes a port; `-cpu max` enables V, which plain `-cpu rv64` lacks, while Zba/Zbb already executed on `-cpu rv64` in 8.2.2; with no `-cpu` the 8.2.2 user-mode default model is already `max` [S42], and a `vsetivli` test exited 0 with no `-cpu`, 132 (SIGILL) with `-cpu rv64` [E]) [S21][E]:
 
 ```console
 $ qemu-riscv64-static -cpu max -g 12345 ./demo
@@ -85,7 +85,7 @@ array:  .dword  10, 20, 30, 40
 result: .dword  0
 ```
 
-Real session (verbatim apart from the vdso warning; `sp` shifts with the size of environment and argv, by multiples of 0x10, so expect other numbers); `s1.gdb` = `set pagination off`, `set architecture riscv:rv64`, `file demo`, `target remote :12345`, `break *0x1011c`, `continue`, `display/i $pc`, `stepi`, `stepi`, `nexti`, `x/6i $pc`, `info registers pc sp ra a0 a1 s0`, `x/2gx $sp`, `bt`, `finish` [E]:
+Real session (verbatim apart from the vdso warning and QEMU's `Terminated via GDBstub` line; `sp` shifts with the size of environment and argv, by multiples of 0x10, so expect other numbers); `s1.gdb` = `set pagination off`, `set architecture riscv:rv64`, `file demo`, `target remote :12345`, `break *0x1011c`, `continue`, `display/i $pc`, `stepi`, `stepi`, `nexti`, `x/6i $pc`, `info registers pc sp ra a0 a1 s0`, `x/2gx $sp`, `bt`, `finish` [E]:
 
 ```console
 $ (qemu-riscv64-static -cpu max -g 12345 ./demo & sleep 1; gdb-multiarch -q -batch -x s1.gdb; wait)
@@ -137,14 +137,14 @@ A dynamically linked guest names its interpreter (`/lib/ld-linux-riscv64-lp64d.s
 | QEMU-user | `-L SYSROOT` or `QEMU_LD_PREFIX=SYSROOT` ("set the elf interpreter prefix to 'path'") [S40][E: `-h`] | `qemu-riscv64-static: Could not open '/lib/ld-linux-riscv64-lp64d.so.1': No such file or directory`, exit 255 [E] |
 | gdb | `set sysroot SYSROOT` [S39] (before `target remote`; that order was tested) | no library symbols: breakpoint on `puts` stays on `puts@plt`, `bt` shows no libc frames, see transcript [E] |
 
-The sysroot is laid out like the target (`SYSROOT/lib`, `SYSROOT/usr/lib`) [S39]. No riscv libc ships with the toolchain here; no sudo needed [E] (noble package names; elsewhere `apt-cache search riscv64-cross`, `unverified`):
+The sysroot is laid out like the target (`SYSROOT/lib`, `SYSROOT/usr/lib`) [S39]. When this was written no riscv libc was installed here (now `libc6-riscv64-cross` and `libc6-dev-riscv64-cross` 2.39-0ubuntu8cross1 are installed under `/usr/riscv64-linux-gnu`, `dpkg -l` [E]); the download below needs no sudo [E] (noble package names; elsewhere `apt-cache search riscv64-cross`, `unverified`):
 
 ```console
 $ cd ${S} && apt-get download libc6-riscv64-cross && dpkg -x libc6-riscv64-cross_*.deb ${S}/sysroot2     # S = any scratch dir
 $ SR=${S}/sysroot2/usr/riscv64-linux-gnu       # holds lib/ld-linux-riscv64-lp64d.so.1 and lib/libc.so.6 (glibc 2.39)
 ```
 
-The package has no `libc.so` linker script (it is in `libc6-dev-riscv64-cross`: `dpkg -c` lists `usr/riscv64-linux-gnu/lib/libc.so`), so link against the soname file and give ld the interpreter's directory (otherwise ld prints a long list of `undefined reference to ..@GLIBC_PRIVATE` errors and writes no output) [E]. Program `dyn.s` (this block minus its first comment line; no crt1: `_start` calls `puts`, then `exit`):
+The package has no `libc.so` linker script (it is in `libc6-dev-riscv64-cross`: `dpkg -c` lists `usr/riscv64-linux-gnu/lib/libc.so`), so link against the soname file and give ld the interpreter's directory (otherwise, when the interpreter is not on ld's default search path, ld prints `warning: ld-linux-riscv64-lp64d.so.1, needed by .../libc.so.6, not found`, then a long list of `undefined reference to ..@GLIBC_PRIVATE` errors, and writes no output; reproduced with `ld -nostdlib` and a copied `lib/`. With the cross libc installed in `/usr/riscv64-linux-gnu`, ld 2.42 searches that directory by default and links without `-rpath-link`) [E]. Program `dyn.s` (this block minus its first comment line; no crt1: `_start` calls `puts`, then `exit`):
 
 ```asm
 # check: assemble
@@ -191,7 +191,7 @@ From                To                  Syms Read   Shared Object Library
 puts + 28 in section .text of SR/lib/libc.so.6
 ```
 
-With `set sysroot /nonexistent` instead, the failure signature is [E]:
+With `set sysroot /nonexistent` instead, the failure signature is (excerpt; other lines omitted) [E]:
 
 ```console
 warning: Unable to find dynamic linker breakpoint function.
@@ -215,7 +215,7 @@ Breakpoint 1, 0x0000000000010368 in puts@plt ()
 | run to return | `finish` [S3] | needs a correct unwind (section 5) |
 | next instruction at every stop | `display/i $pc` [S4] | `display/FMT addr` re-runs `x/FMT addr` at each stop [S4]; `set disassemble-next-line on` also shows the next instruction [S8] |
 | disassemble at pc | `x/5i $pc` [S5] | `=>` marks pc [S5]; count `N` still applies to `i` [S5] |
-| disassemble a function | `disassemble sum`, `/r` raw bytes in instruction order, `/b` in memory order, `/s` source+asm [S8] | `/m` is deprecated, prefer `/s` [S8] |
+| disassemble a function | `disassemble sum`, `/r` raw bytes in instruction order, `/b` in memory order, `/s` source+asm [S8] | the manual prefers `/s` [S8]; gdb 15.1 `help disassemble` says `/m` "is deprecated in favor of /s" [E] |
 | raw instruction bytes | `x/8hx $pc`, `x/4wx $pc` (`b h w g` units) [S5] | instructions are stored as 16-bit little-endian parcels [S30], so `h` units show them |
 | memory | `x/4gx $sp`, `x/s ptr`, `x/-3i $pc` (negative count goes backwards; needs line info for `i`) [S5] | `x/i $pc-4` may land mid-instruction in RVC code and decode garbage [E]; use `disassemble /r` around pc |
 | pc to source | `info line *0x1012a` | `Line 36 of "demo.s" starts at address 0x1012a <sum+14> ...` [E] |
@@ -236,7 +236,7 @@ gdb prints ABI names; `s0` is shown as `fp`; `info registers` omits `zero`; `$pc
 | `info registers ft0 fa0 fcsr` | named registers; `ft0` prints `{float = ..., double = ...}` and `(raw 0x...)`; `fcsr` decodes `FRM`/flags [E] |
 | `info registers v1 vl vtype vlenb` | `v1` prints union views `{q, l, w, s, b}`; `vl`/`vtype`/`vlenb` are plain registers [E] |
 
-Under QEMU user mode with `-cpu max` (`info all-registers` printed 112 register lines; per-group counts from `info registers <group>`, [E]): `float` 35 (f0-f31, fflags, frm, fcsr), `vector` 32, `csr` and `system` 15 (fflags frm fcsr vstart vxsat vxrm vcsr seed cycle time instret vl vtype vlenb priv). `priv` is the virtual register (`prv:0 [User/Application]`); M/S-mode CSRs are not exposed by this user-mode stub [E]. The target description defines which registers exist: cpu (x0-x31, pc) is mandatory; fpu, csr, virtual (`priv`) and vector (one size) are optional [S13]. On `-cpu rv64` (no V) `info registers vector` prints nothing and `info registers vl` says ``Invalid register `vl'`` [E].
+Under QEMU user mode with `-cpu max` (`info all-registers` printed 112 register lines; per-group counts from `info registers <group>`, [E]): `float` 35 (f0-f31, fflags, frm, fcsr), `vector` 32, `csr` and `system` 15 (fflags frm fcsr vstart vxsat vxrm vcsr seed cycle time instret vl vtype vlenb priv). `priv` is the virtual register (`prv:0 [User/Application]`); M/S-mode CSRs are not exposed by this user-mode stub [E]. The target description defines which registers exist: cpu (x0-x31, pc) is mandatory; fpu, csr, virtual (`priv`) and vector (one size) are optional (`unverified`: the S13 quotes cover only "cpu required" and "one size"; vector is absent on `-cpu rv64`, below) [S13]. On `-cpu rv64` (no V) `info registers vector` prints nothing and `info registers vl` says ``Invalid register `vl'`` [E].
 
 After the `vmv.v.x` (pc `0x10112`) [E]: `info registers vl vtype vlenb` printed `vl 0x2 2`, `vtype 0xd8 216`, `vlenb 0x10 16`; `ft0` printed `{float = 1.40129846e-43, double = 4.9406564584124654e-322} (raw 0x0000000000000064)`; `fcsr` printed `0x0 NV:0 DZ:0 OF:0 UF:0 NX:0 FRM:0 [RNE (round to nearest; ties to even)]`.
 
@@ -245,7 +245,7 @@ After the `vmv.v.x` (pc `0x10112`) [E]: `info registers vl vtype vlenb` printed 
 ## 4. Breakpoints and watchpoints
 
 - `break *0x1011c`: `*address` sets a breakpoint where there is no debug info or source [S10][E].
-- Hardware watchpoints cannot be inserted by the QEMU-user stub: `watch -l *(long *)0x11020` printed `Hardware watchpoint 1`, then at `continue` `Could not insert hardware watchpoint 1.` [E]. Force software: `set can-use-hw-watchpoints 0` [S9]. Software watchpoints single-step (hundreds of times slower) and report at the next statement, not the faulting instruction [S9]; here the stop pc was the instruction after the `sd` (`0x10106`) [E].
+- Hardware watchpoints cannot be inserted by the QEMU-user stub: `watch -l *(long *)0x11020` printed `Hardware watchpoint 1`, then at `continue` `Could not insert hardware watchpoint 1.` [E]. Force software: `set can-use-hw-watchpoints 0` [S9]. Software watchpoints single-step and report at the next statement, not the faulting instruction [S9]; here the stop pc was the instruction after the `sd` (`0x10106`) [E].
 - `watch -l EXPR` (`-location`) watches the address, not the scoped expression [S9]. `rwatch` (read) and `awatch` (read or write) [S9] need hardware watchpoints: on this stub they end in `Could not insert hardware watchpoint`, and with `can-use-hw-watchpoints 0` gdb refuses them (`Can't set read/access watchpoint when hardware watchpoints are disabled.`) [E]. Register watch works (software): `watch $s0` reports `Old value = (void *) 0x0` / `New value = (void *) 0xa` [E].
 - Find who clobbers a function's saved `ra`: break at its entry, watch `entry_sp - 8`. Real run on `clobber.s` (= `demo.s` plus a stray `sd s0, 8(sp)` in the loop) [E]:
 
@@ -291,7 +291,7 @@ with .cfi_* directives                     without .cfi_* (same code)
 
 For the plain `sum` prologue the no-CFI build still unwound (gdb recognised `addi sp,sp,-16; sd ra,8(sp)`) at every `stepi` stop, so missing CFI shows only on unusual prologues (alloca not tested) [E]. Without `.cfi_undefined ra` in `_start`, `bt` ends with the extra line `Backtrace stopped: frame did not save the PC`; with it `info frame` reports `Outermost frame: outermost` [E] (directive meaning: abi file; the `.cfi_*` in the demo program above are a working template).
 
-Verify the emitted rules with `riscv64-linux-gnu-readelf -wf demo` (`-wf` = `--debug-dump=frames`; `--unwind` covers only IA64 and ARM tables) [S16][E]: CFA changes appear after the instruction that changes `sp` (`DW_CFA_advance_loc: 2 to 0x1011e / DW_CFA_def_cfa_offset: 16`, then `DW_CFA_offset: r1 (ra) at cfa-8`); the assembler's default CIE sets `DW_CFA_def_cfa_register: r2 (sp)`, return column r1 [E].
+Verify the emitted rules with `riscv64-linux-gnu-readelf -wf demo` (`-wf` = `--debug-dump=frames`; `--unwind` covers only IA64 and ARM tables) [S16][E]: CFA changes appear after the instruction that changes `sp` (`DW_CFA_advance_loc: 2 to 000000000001011e`, then `DW_CFA_def_cfa_offset: 16`, then `DW_CFA_offset: r1 (ra) at cfa-8`); the assembler's default CIE sets `DW_CFA_def_cfa_register: r2 (sp)`, return column r1 [E].
 
 Tail calls: `tail f` is `auipc x6,..; jalr x0,..(x6)` (no link, `ra` untouched) [S26], so the tail-caller is absent from `bt`: in the `outer`/`inner` program in section 8, built `as -march=rv64gc_zba`, `bt` at `inner` showed `#1 0x00000000000100dc in _start ()` with `ra` = `0x100dc` (the instruction after `call outer`), and no `outer` frame [E].
 
@@ -315,7 +315,7 @@ $ qemu-riscv64-static -strace ./hello
 148635 exit(0)
 ```
 
-- `-strace` args are raw numbers (`0x11106`), guest stdout is interleaved; an unknown syscall number prints `Unknown syscall 9999` and the guest continues [E]; QEMU documents it as incomplete [S21]. The real `strace` does not work on qemu-user (ptrace not implemented) [S21].
+- `-strace` args are raw numbers (`0x11106`), guest stdout is interleaved; an unknown syscall number prints `Unknown syscall 9999` and the guest continues [E]; QEMU documents it as incomplete [S21]. The real `strace` does not work on qemu-user (ptrace not implemented) [S21][S41].
 - QEMU prints with its own disassembler: `mv s0,zero`, `addi a1,zero,4`, relative branch offsets (`beqz a1,14 # 0x10132`) and `IN: sum` names; objdump/gdb print `li s0,0`, `li a1,4`, absolute targets [E]. Do not diff the two textually.
 - On a fatal guest signal QEMU-user printed no message; it died with the signal, so the shell sees `128+N` (4 -> 132, 5 -> 133, 7 -> 135, 11 -> 139) [S36][S34][E]. For register state at the fault rerun with `-d in_asm,cpu -one-insn-per-tb` and read the last block, or use gdb (section 9) [E]. QEMU synthesises signals from virtual CPU exceptions [S21].
 
@@ -351,13 +351,13 @@ $ qemu-riscv64-static -strace ./hello
 | `auipc`+`jalr` pair | `call f` = `auipc ra,hi; jalr ra,lo(ra)`; relaxed to a single `jal ra,f` within +-1 MiB | [S24][S26][E] |
 | tail call | `tail f` = `auipc t1,hi; jalr x0,lo(t1)`; relaxed to `j f`. No link: `ra` untouched, caller frame already popped | [S26][E][CE] |
 | `la sym` (default non-PIC) | `auipc rd,%pcrel_hi(sym); addi rd,rd,%pcrel_lo(L)` (two relocs, the `lo` points at the `auipc`) | [S26][S24] |
-| `lui`+`addi`/load (`%hi/%lo`) | absolute-address pair, what the default code model produced in the capture (`-mcmodel=medany` gave PC-relative `lla`) | [CE] |
+| `lui`+`addi`/load (`%hi/%lo`) | absolute-address pair, what the default code model produced in the capture (`-mcmodel=medany` gave PC-relative `lla`); non-PIE: Ubuntu's `riscv64-linux-gnu-gcc` 13.3.0 is built `--enable-default-pie` and at `-O2 -march=rv64gc` emitted `lla a5,.LANCHOR0` where `-fno-pie` emitted `lui a5,%hi(.LANCHOR0)` [E] | [CE][E] |
 | `sext.w rd,rs` | `addiw rd,rs,0`: C `int` to `long`, `int` arithmetic results | [S28][S26][CE] |
 | zero-extend `unsigned` to 64 | `slli rd,rs,32; srli rd,rd,32`; with Zba one `zext.w` = `add.uw rd,rs,zero` | [S26][S29][CE] |
 | word ops | `addw`, `subw`, `slliw`, `addiw`: 32-bit operation, result sign-extended to 64; `add`, `ld`, `sd` are 64-bit | [S28] |
 | switch jump table | bounds check `li t,N; bgtu a0,t,default`, `slli a0,a0,2`, table base via `lui/addi` or `auipc/addi`, `lw`, then (PIC/medany) `add` base, `jr` | [CE][E] |
 | compressed | `c.` forms: 16-bit, low two bits not `11`; `-M no-aliases` shows `c.*` names | [S30][E] |
-| `gp`-relative | `addi t0,gp,-2016`, `ld a5,-2032(gp)`: linker relaxed `auipc+addi`/`lui+ld` for a symbol within +-2 KiB of `__global_pointer$` (details: abi file, "Linker relaxation and gp") | [S24][E][CE] |
+| `gp`-relative | `addi t0,gp,-2016`, `ld a5,-2040(gp)` (from `lui a5,%hi(counter)` + `ld a5,%lo(counter)(a5)`, `counter` 2040 bytes below `__global_pointer$`; ld 2.42, objdump [E]): linker relaxed `auipc+addi`/`lui+ld` for a symbol within +-2 KiB of `__global_pointer$` (details: abi file, "Linker relaxation and gp") | [S24][E][CE] |
 | halfword zero | `c.unimp` / `unimp`: all-zero 16 bits is illegal; `unimp` assembles to `0000` with C but to `c0001073` (`csrrw x0,cycle,x0`) with `-march=rv64g` | [S31][S26][E] |
 
 Compiler Explorer captures [CE] (`-O2 -march=rv64gc -mabi=lp64d`, compiler asm output; source in section 10):
@@ -447,7 +447,7 @@ Linux RISC-V user-mode trap mapping [S37]: illegal-instruction -> `SIGILL`/`ILL_
 
 | Observation | Cause | Confirm |
 |---|---|---|
-| `SIGILL`, gdb `x/i $pc` decodes a sane instruction (exit 132) | extension not implemented by the emulated CPU: V on `-cpu rv64`, `clz` on `-cpu rv64,zbb=false` (both exit 132; `-cpu max` or default `rv64` for Zbb: exit 0) [E] | `readelf -A` `Tag_RISCV_arch` vs the CPU; rerun with `-cpu max` [E]. On Linux the illegal-instruction handler first calls `riscv_v_first_use_handler` and signals only if it did not handle the trap [S37] |
+| `SIGILL`, gdb `x/i $pc` decodes a sane instruction (exit 132) | extension not implemented by the emulated CPU: V on `-cpu rv64`, `clz` on `-cpu rv64,zbb=false` (both exit 132; `-cpu max`, `-cpu rv64` or no `-cpu` (default `max` [S42]) for Zbb: exit 0) [E] | `readelf -A` `Tag_RISCV_arch` vs the CPU; rerun with `-cpu max` [E]. On Linux the illegal-instruction handler first calls `riscv_v_first_use_handler` and signals only if it did not handle the trap [S37] |
 | `SIGILL` at pc in data / `.word 0` | executing zeroed or non-code memory: all-zero 16 bits is a defined illegal instruction [S31][S26] | `x/4hx $pc`; `unimp` ran as exit 132 [E] |
 | `SIGILL` on `csrr a0,mstatus` | CSR access without privilege raises illegal-instruction [S33] | exit 132 in user mode [E] |
 | `SIGSEGV`, `$pc` garbage / unmapped, `x/i $pc`: `Cannot access memory` | `ret` through a clobbered `ra`, or call through a bad pointer | `info registers ra`; `bt` frame 1 pc via CFI; software `watch -l` on the saved-`ra` slot (section 4) [E] |
@@ -497,7 +497,7 @@ Misaligned AMO: `addi sp,sp,-16; addi t0,sp,2; li t1,1; amoadd.w t2,t1,(t0)` end
 
 Clobbered `ra`: section 4. Clobbered callee-saved register: no fault, the caller's value changes; find the writer with the software `watch $s0`, or compare `info registers s0` at the call site and after the call [E: `watch $s0` fired in `sum` at each `add s0,s0,t1`]. A `sum` that omits its `ld s0,0(sp)` restore is the standard instance; `s0`-`s11` must be preserved [S23].
 
-Branch / jump out of range is an assembler or linker message, not a crash [E]: an out-of-range `beq` assembles as `bne` over a `j` [S26] (branch range +-4 KiB, `jal` +-1 MiB [S24]); `jal ra,far` 64 MiB away fails at link time with `relocation truncated to fit: R_RISCV_JAL against symbol 'far'`. Fix: `call far` / `tail far` (`auipc`+`jalr`) [S24][S26], or `jump far, t0` [S26].
+Branch / jump out of range is an assembler or linker message, not a crash [E]: an out-of-range `beq` assembles as `bne` over a `j` [S26] (branch range +-4 KiB, `jal` +-1 MiB [S24]); `jal ra,far` 64 MiB away fails at link time with ``relocation truncated to fit: R_RISCV_JAL against `far'`` (for a global `far`: ``against symbol `far' defined in .text section in FILE.o``) [E: ld 2.42]. Fix: `call far` / `tail far` (`auipc`+`jalr`) [S24][S26], or `jump far, t0` [S26].
 
 ## 10. Compiler Explorer (godbolt.org) as an oracle
 

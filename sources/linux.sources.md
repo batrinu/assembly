@@ -1620,6 +1620,33 @@ Claim: exported function, same signature as the syscall
 int __vdso_riscv_hwprobe(struct riscv_hwprobe *pairs, size_t pair_count,
 ```
 
+Claim: (3/3 of the get_values comment) with homogeneous CPUs the vDSO answers any mask
+
+```text
+	 * homogeneous, then this function can handle requests for arbitrary
+```
+
+Claim: the exported function sends RISCV_HWPROBE_WHICH_CPUS to riscv_vdso_get_cpus; the flags != 0 test above is only in riscv_vdso_get_values
+
+```text
+	if (flags & RISCV_HWPROBE_WHICH_CPUS)
+		return riscv_vdso_get_cpus(pairs, pair_count, cpusetsize,
+```
+
+Claim: riscv_vdso_get_cpus returns -EINVAL itself for a NULL or zero-size CPU set
+
+```text
+	if (!cpusetsize || !cpus)
+		return -EINVAL;
+```
+
+Claim: riscv_vdso_get_cpus defers to the syscall only for an empty mask, other flag bits, or heterogeneous CPUs (fetched 2026-12-02)
+
+```text
+	if (empty_cpus || flags != RISCV_HWPROBE_WHICH_CPUS || !avd->homogeneous_cpus)
+		return riscv_hwprobe(pairs, pair_count, cpusetsize, cpus, flags);
+```
+
 
 ## S32 __riscv_flush_icache(3) man page
 
@@ -2038,7 +2065,7 @@ NEW_AUX_ENT(AT_SYSINFO_EHDR,
 
 URL: https://raw.githubusercontent.com/torvalds/linux/master/arch/riscv/include/asm/vector.h
 
-Claim: the vstate discard run on every user ecall sets vtype to an invalid value (bit BITS_PER_LONG-1)
+Claim: the vstate discard sets vtype to an invalid value (bit BITS_PER_LONG-1)
 
 ```text
 unsigned long vl, vtype_inval = 1UL << (BITS_PER_LONG - 1);
@@ -2048,6 +2075,13 @@ Claim: ...and fills vector registers with all-ones (v0 shown; v8, v16, v24 likew
 
 ```text
 "vmv.v.i	v0, -1\n\t"
+```
+
+Claim: the discard runs only when the task's V state is not Off (riscv_v_vstate_discard; fetched 2026-12-02)
+
+```text
+	if (riscv_v_vstate_query(regs)) {
+		__riscv_v_vstate_discard();
 ```
 
 
@@ -2301,10 +2335,12 @@ Claim: the macro `ret_from_exception` uses to return to user (S5) reloads x10..x
 
 URL: https://raw.githubusercontent.com/qemu/qemu/v8.2.2/docs/user/main.rst
 
-Claim: QEMU user-mode emulation is offered for Linux and BSD hosts only; macOS and Windows are not in the list
+Claim: QEMU user-mode emulation exists only as linux-user and bsd-user; macOS and Windows are not in the list
 
 ```text
 The following OS are supported in user space emulation:
+
 -  Linux (referred as qemu-linux-user)
+
 -  BSD (referred as qemu-bsd-user)
 ```
